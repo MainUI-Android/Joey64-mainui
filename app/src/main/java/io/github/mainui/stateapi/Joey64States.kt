@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import com.joeysretro.joey64.NativeBridge
 import com.joeysretro.joey64.achievements.RaHardcore
+import com.joeysretro.joey64.emulation.PakPlay
 import com.joeysretro.joey64.states.GameStates
 import com.joeysretro.joey64.states.StateFormat
 import com.joeysretro.joey64.states.StateSlots
@@ -19,6 +20,8 @@ import java.util.concurrent.TimeUnit
  * of its own, files/mainui/<save name>.state, apart from Joey64's auto save states. Saves and loads run on Joey64's
  * state thread, after its own. The core takes and loads states between frames, also while paused, so Joey64's own
  * pause (its menu, the Pause hotkey) needn't be lifted for them. No states in a netplay room, no loads in Hardcore.
+ * A resume state saved in an 8 MB play doesn't load into a 4 MB one (PakPlay): MainUI's start is a fresh one to
+ * Joey64, so with the Expansion Pak Off the game boots with 4 MB, and an 8 MB state would break it.
  */
 object Joey64States : MainUIStateApi.Emulator {
     private class Game(
@@ -72,6 +75,12 @@ object Joey64States : MainUIStateApi.Emulator {
 
     private fun resumeFile(g: Game) = File(File(g.activity.filesDir, "mainui"), g.states.saveName + ".state")
 
+    /** Beside the resume state when it was saved in an 8 MB play. */
+    private fun eightMark(state: File) = File(state.path + ".8mb")
+
+    /** This play has the Expansion Pak's 8 MB: the start leaves PakPlay's marker exactly then. */
+    private fun eightNow(g: Game) = PakPlay.marker(g.activity, g.states.saveName).exists()
+
     override fun save(slot: Int): String {
         val g = usable()
         return onStateThread(g) {
@@ -85,6 +94,7 @@ object Joey64States : MainUIStateApi.Emulator {
                 val part = File(f.path + ".part")
                 part.writeBytes(StateFormat.wrap(data, achv, vru = vru))
                 if (!part.renameTo(f)) { part.delete(); throw IOException("couldn't write ${f.name}") }
+                if (eightNow(g)) eightMark(f).writeText("8") else eightMark(f).delete()
                 f.absolutePath
             } else {
                 val n = joeySlot(slot)
@@ -101,6 +111,7 @@ object Joey64States : MainUIStateApi.Emulator {
             if (slot == MainUIStateApi.RESUME_SLOT) {
                 val f = resumeFile(g)
                 val parts = (if (f.isFile) StateFormat.read(f.readBytes()) else null) ?: throw IllegalStateException("there is no resume state")
+                if (eightMark(f).exists() && !eightNow(g)) throw IllegalStateException("it was saved with the Expansion Pak on, which is Off for this game now")
                 if (!NativeBridge.loadState(parts.mem, parts.achv, parts.vru, TIMEOUT_MS)) throw IllegalStateException("the core didn't take the resume state")
             } else {
                 val n = joeySlot(slot)
