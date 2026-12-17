@@ -223,7 +223,7 @@ fun LibraryScreen(model: LibraryModel, updateAsking: Boolean = false, onFzAgain:
         // progress line as reading, or why they paused.
         // 6 dp under the chips is outside the grid, so covers scrolled up stop there instead of running into the chips
         // (2026-11-26, Odin 3 Portal); the grid keeps 8 dp (the focus ring), so the first row sits where it did.
-        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(start = JoeyTheme.spacing.margin, end = JoeyTheme.spacing.margin, top = 12.dp, bottom = 6.dp),
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(start = JoeyTheme.spacing.margin, end = JoeyTheme.spacing.margin, top = 12.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically) {
             com.joeysretro.joey64.launcher.components.PageChip(viewLabel(view), com.joeysretro.joey64.R.drawable.ic_filter,
                 on = view != com.joeysretro.joey64.launcher.library.LibraryView.All,
@@ -348,7 +348,7 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
     }
     val currentFocused by rememberUpdatedState(focusedGame)
     val search by rememberUpdatedState(onSearch)
-    // L2 / R2: a page up or down (2026-11-11); set by the grid.
+    // L2 / R2: the previous / next rail entry (letter, month, played part; 2026-12-11, was a page since 2026-11-11); set by the grid.
     val pageBy = remember { arrayOfNulls<(Int) -> Unit>(1) }
     LaunchedEffect(focusedGame != null) { onFocusGame(focusedGame != null) }
     DisposableEffect(Unit) {
@@ -364,7 +364,9 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
             }
         }
         ControlBus.setHandler(handler)
-        onDispose { ControlBus.clearHandler(handler) }
+        // Held L2 / R2 keep jumping letters (2026-12-11).
+        ControlBus.setRepeat(handler) { control -> pageBy[0]?.invoke(if (control == Control.PageNext) 1 else -1) }
+        onDispose { ControlBus.clearRepeat(handler); ControlBus.clearHandler(handler) }
     }
     popup?.let { (id, which) ->
         val g = list.firstOrNull { it.id == id } ?: model.games.value?.firstOrNull { it.id == id }
@@ -484,7 +486,10 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
         val showSide = keepPlace && list.isNotEmpty() && overflows && plan.entries.any { it.present }
         // The lit entry: the focused game's while it's on screen (a jump to H lands on the first H game, whose row can
         // start with an F game), else the top row's.
+        // Right after a jump or a page past an entry (the flash), that entry: until focus lands, the top row's entry
+        // lit for a frame, so L2 / R2 lit the letter before or after the one jumped to (2026-12-11, Odin 3 Portal).
         val litEntry by remember(plan) { androidx.compose.runtime.derivedStateOf {
+            flash?.first?.let { return@derivedStateOf it }
             val f = focusedGame?.let { g -> listNow.indexOfFirst { it.id == g.id } }
                 ?.takeIf { i -> gridState.layoutInfo.visibleItemsInfo.any { it.index == i } }
             plan.litAt(f ?: gridState.firstVisibleItemIndex) } }
@@ -499,6 +504,10 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
             // target is near) ran beside showRow and the two fought, so H landed on another row's tile (2026-12-06:
             // "I select H, it just brings me to Earthworm Jim"; Odin 2 Portal, H lit F-Zero X). Once showRow is done the
             // letter's first game is placed, and only the landing is left.
+            // A first game already laid out (even partly on screen) is only focused, and the landing brings it in:
+            // scrolling its row to the top and the landing pulling it back made the grid bounce at every L2 near the end
+            // of the list (2026-12-11, Odin 3 Portal).
+            if (focus && gridState.layoutInfo.visibleItemsInfo.any { it.index == i }) { moveTo = listNow[i].id; move.arm(); return }
             scope.launch {
                 showRow(i)
                 if (focus) { moveTo = listNow[i].id; move.arm() }
@@ -507,7 +516,11 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
         androidx.compose.runtime.SideEffect {
             pageBy[0] = { dir ->
                 val from = currentFocused?.let { f -> listNow.indexOfFirst { it.id == f.id } } ?: -1
-                if (from >= 0 && !move.pending) {
+                val k = if (from >= 0 && !move.pending) plan.jumpFrom(from, dir) else -1
+                if (k >= 0) {
+                    jump(k, true)
+                    if (keepPlace) flash = k to System.nanoTime()
+                } else if (from >= 0 && !move.pending && plan.entries.none { it.present }) {
                     val perPage = cols * maxOf(1, gridState.layoutInfo.visibleItemsInfo.size / cols)
                     val to = (from + dir * perPage).coerceIn(0, listNow.lastIndex)
                     if (to != from) {
@@ -556,13 +569,13 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
             val index = listNow.indexOfFirst { it.id == landId }
             if (index >= 0 && laidOut.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
         }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides remember(gap) { RowGapSpec(gap) }) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides remember(gap) { com.joeysretro.joey64.launcher.components.RowGapSpec(gap) }) {
         androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
         androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = gridState,
-            contentPadding = PaddingValues(start = JoeyTheme.spacing.margin, end = JoeyTheme.spacing.margin, top = 8.dp, bottom = 14.dp),
+            contentPadding = PaddingValues(start = JoeyTheme.spacing.margin, end = JoeyTheme.spacing.margin, top = 11.dp, bottom = 14.dp), // 11 dp: a top-row tile's light-mode outline (~10.5 dp) inside the grid's clip
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
@@ -628,19 +641,6 @@ fun GamesGrid(list: List<LibraryGame>, model: LibraryModel, onSearch: () -> Unit
     }
 }
 
-/** Scrolls an item into view with [margin] around it; an item already that far inside stays put. */
-@OptIn(ExperimentalFoundationApi::class)
-private class RowGapSpec(private val margin: Float) : BringIntoViewSpec {
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val start = offset - margin
-        val end = offset + size + margin
-        return when {
-            start < 0f -> start
-            end > containerSize -> minOf(end - containerSize, start)
-            else -> 0f
-        }
-    }
-}
 
 /**
  * A game's tile: its cover, filling the tile (libretro's are ~1.43:1, the tile 1.45:1, so a sliver
@@ -691,7 +691,7 @@ private fun GameTile(game: LibraryGame, cover: File?, names: com.joeysretro.joey
         // the others end in "...".
         Text(name, style = JoeyTheme.type.note, color = if (focused) c.gold else if (greyed) c.textFaint else c.textSecondary, maxLines = 1,
             overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp).clearAndSetSemantics { }
+            modifier = Modifier.padding(top = JoeyTheme.spacing.coverNameGap, start = 2.dp, end = 2.dp).clearAndSetSemantics { }
                 .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately,
                     initialDelayMillis = 900, repeatDelayMillis = 1_500) else Modifier))
         // Which copy it is, grey in the label style; it stays grey when focused and scrolls like the name.

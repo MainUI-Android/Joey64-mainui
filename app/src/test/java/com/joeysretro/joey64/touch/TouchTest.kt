@@ -58,6 +58,26 @@ class TouchTest {
         near(TouchLayouts.place(right, 2400f, 1080f, false).cx, 2000f, 0.5f)
     }
 
+    @Test fun grownControlsStayOnScreen() {
+        val w = 1920f; val h = 1080f; val u = TouchLayouts.unit(w, h, false)
+        for (size in listOf(100, 150, 200)) for (c in TouchLayouts.LANDSCAPE) {
+            val p = TouchLayouts.place(c.copy(size = size), w, h, false)
+            assertTrue("${c.kind} at $size% right", p.cx + p.w / 2 + u * size / 100f <= w + 0.01f)
+            assertTrue("${c.kind} at $size% left", p.cx - p.w / 2 - u * size / 100f >= -0.01f)
+            assertTrue("${c.kind} at $size% bottom", p.cy + p.h / 2 + u * size / 100f <= h + 0.01f)
+            assertTrue("${c.kind} at $size% top", p.cy - p.h / 2 - u * size / 100f >= -0.01f)
+        }
+        // The editor's ring and handles stay whole too, at any size, a control dragged to a corner included.
+        for (size in listOf(50, 100, 200)) {
+            val c = TouchLayouts.moveTo(TouchLayouts.LANDSCAPE.first { it.kind == TouchKind.A }.copy(size = size), w, h, w, h, false)
+            val p = TouchLayouts.place(c, w, h, false)
+            assertTrue("marks right at $size%", p.cx + p.w / 2 + TouchLayouts.MARK * u <= w + 0.01f)
+            assertTrue("marks bottom at $size%", p.cy + p.h / 2 + TouchLayouts.MARK * u <= h + 0.01f)
+        }
+        // At 100% nothing moves from the approved layout.
+        near(TouchLayouts.place(TouchLayouts.LANDSCAPE.first { it.kind == TouchKind.A }, w, h, false).cx, w - (832f - 774f) * u, 0.5f)
+    }
+
     @Test fun settingsKeepTheirRowsAndLayouts() {
         val lay = TouchLayouts.LANDSCAPE.map { if (it.kind == TouchKind.Z) it.copy(size = 120, opacity = 40) else it } +
             TouchLayouts.newControl(TouchKind.Macro, 2400f, 1080f, false, "Fast text")
@@ -175,6 +195,19 @@ class TouchTest {
         t.down(1, 416f, 187f); t.cancel()
         assertEquals(listOf("Menu down", "Menu up", "FastForward down", "FastForward up"), e.log)
         assertEquals(0, t.buttonBits())
+    }
+
+    /** Settings audit 2026-12-10, T3: a press taken away is a cancel, never a release (the menu would open on it). */
+    @Test fun cancelIsNotARelease() {
+        val log = ArrayList<String>()
+        val t = TouchInput(object : TouchInput.Listener {
+            override fun onAction(c: TouchControl, down: Boolean) { log += "${c.kind}${if (down) " down" else " up"}" }
+            override fun onCancelled(c: TouchControl) { log += "${c.kind} cancelled" }
+            override fun onPress() {}
+        })
+        t.setup(TouchLayouts.LANDSCAPE, 832f, 374f, false, TouchSettings())
+        t.down(0, 112f, 72f); t.cancel()
+        assertEquals(listOf("Menu down", "Menu cancelled"), log)
     }
 
     /** Report 1678: a release that cancels again (the layer hidden, the pause menu) must not break the loop. */

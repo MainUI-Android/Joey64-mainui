@@ -26,6 +26,55 @@ class SettleSavesTest {
     private fun DirSpace.read(path: String) = File(root, path).takeIf { it.exists() }?.readText()
     private fun DirSpace.backups() = File(root, "backups").list().orEmpty().filter { it != ".nomedia" }.sorted()
 
+    @Test fun aTransferPakCopyIsSettledApartFromTheN64Game() {
+        val from = space("internal")
+        val to = space("picked")
+        from.put("saves/transferpak/Perfect Dark (USA).srm", "gb-mine")
+        to.put("saves/transferpak/Perfect Dark (USA).srm", "gb-theirs")
+        val moved = DataMover.move(from, to)
+        assertEquals(listOf("saves/transferpak/Perfect Dark (USA).srm"), moved.conflicts)
+        val r = DataMover.settleSaves(from, to, moved, fromIsWorkingCopy = true, now = now)
+        assertEquals(1, r.keptAside)
+        assertEquals("gb-mine", to.read("saves/transferpak/Perfect Dark (USA).srm"))
+        // Kept as the Game Boy game's backup, never one the N64 Perfect Dark (USA) would list or restore.
+        assertEquals(listOf("Perfect Dark (USA) (Transfer Pak) 2026-11-11 0905.srm"), to.backups())
+        assertTrue(com.joeysretro.joey64.saves.BackupRules.backupsOf("Perfect Dark (USA)", to.backups()).isEmpty())
+    }
+
+    @Test fun theOldPlacesTransferPakFolderGoesOnceSettled() {
+        val from = space("internal")
+        val to = space("picked")
+        from.put("saves/transferpak/Pokemon Blue.srm", "mine")
+        from.put("saves/transferpak/ports.txt", "2\tpokemon blue\t1\t100\n")
+        to.put("saves/transferpak/Pokemon Blue.srm", "theirs")
+        to.put("saves/transferpak/ports.txt", "3\tpokemon red\t1\t200\n")
+        to.put("saves/Other.srm", "x")
+        val moved = DataMover.move(from, to)
+        DataMover.settleSaves(from, to, moved, fromIsWorkingCopy = false, now = now)
+        assertTrue(!File(from.root, "saves/transferpak").exists())
+        assertTrue(!File(from.root, "saves").exists())
+    }
+
+    @Test fun copyNamesThatCantBeReadOnOneSideStayAsTheyAre() {
+        val from = space("internal")
+        val to = space("picked")
+        from.put("saves/transferpak/ports.txt", "2\tpokemon blue\t5\t100\n")
+        to.put("saves/transferpak/ports.txt", "3\tpokemon red\t1\t200\n")
+        val moved = DataMover.move(from, to)
+        assertEquals(listOf("saves/transferpak/ports.txt"), moved.conflicts)
+        // The old place's listing says it's there, but it can't be read now.
+        val stale = object : FileSpace by from { override fun openRead(path: List<String>) = if (path.last() == "ports.txt") null else from.openRead(path) }
+        val r = DataMover.settleSaves(stale, to, moved, fromIsWorkingCopy = true, now = now)
+        assertEquals(listOf("saves/transferpak/ports.txt"), r.conflicts)
+        assertEquals("2\tpokemon blue\t5\t100\n", from.read("saves/transferpak/ports.txt"))
+        assertEquals("3\tpokemon red\t1\t200\n", to.read("saves/transferpak/ports.txt"))
+        // Both readable: merged into the new place, gone from the old.
+        val r2 = DataMover.settleSaves(from, to, moved, fromIsWorkingCopy = true, now = now)
+        assertTrue(r2.conflicts.isEmpty())
+        assertNull(from.read("saves/transferpak/ports.txt"))
+        assertEquals("2\tpokemon blue\t5\t100\n3\tpokemon red\t1\t200\n", to.read("saves/transferpak/ports.txt"))
+    }
+
     @Test fun joey64sSaveWinsAndTheOtherGoesToBackups() {
         val from = space("internal")
         val to = space("picked")

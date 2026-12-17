@@ -1,6 +1,7 @@
 #pragma once
 #define VK_USE_PLATFORM_ANDROID_KHR
 #define VK_NO_PROTOTYPES // all calls go through pointers from the loaded driver (system or Turnip)
+#include "pace_lead.h"
 #include <vulkan/vulkan.h>
 #include <android/native_window.h>
 #include <atomic>
@@ -98,6 +99,10 @@ public:
     // Fast-forward below the chosen resolution draws with Sharp pixels' blit (2026-11-14), so the 1x or 2x
     // picture stays crisp instead of a soft stretch.
     void setFfSharp(bool on) { ffSharp_ = on; }
+    // Android's compositor deadline in microseconds (MainActivity's PaceDeadline: the Choreographer frame timeline's
+    // expected presentation minus its deadline on API 33+, else Display.getPresentationDeadlineNanos minus 1 ms); 0 not
+    // known. Only N64_PACE_DEADLINE=1 uses it (paceFrame). Any thread.
+    void setPaceDeadlineUs(int us) { paceDeadlineUs_ = us; }
     // The last picture the core handed over, at its own size, as top-down RGBA8 (screenshots, state
     // pictures). Between frames on the emulation thread only; waits for the GPU. False if there's none.
     bool capture(std::vector<uint8_t>& rgba, unsigned& w, unsigned& h);
@@ -121,6 +126,12 @@ public:
     // All the time in present()'s submit + vkQueuePresentKHR, in ns. The core presents from inside retro_run
     // (video_refresh), so the stats line moves this out of "emulation" into "present" (the RG 55G1 waits 10-13 ms here).
     uint64_t presentNs() const { return presentNs_.load(std::memory_order_relaxed); }
+    // Dev N64_FRAMES_IN_FLIGHT (beginFrame's cap): the value in force (0 = off) and, since the last call, how many frame
+    // starts it held and for how long. Emulation thread only.
+    int takeFlightCap(uint32_t& blocks, double& ms) {
+        blocks = capBlocks_; ms = capNs_ / 1e6; capBlocks_ = 0; capNs_ = 0;
+        return capN_;
+    }
     void destroy();
 
 private:
@@ -182,6 +193,9 @@ private:
     VkFence frameFences_[kSyncFrames] = {};
     uint32_t sync_ = 0;
     int prevPresentSync_ = -1; // the sync index present() last submitted (N64_PRESENT_PREWAIT)
+    int capN_ = 0;             // N64_FRAMES_IN_FLIGHT in force (1-3), 0 = off
+    uint32_t capBlocks_ = 0;   // frame starts the cap held since takeFlightCap
+    uint64_t capNs_ = 0;       // and the time they waited
     // Per swapchain image: render-done semaphore (waited on by present).
     std::vector<VkSemaphore> renderDone_;
     // Acquire semaphores rotate independently of the image index.
@@ -230,6 +244,15 @@ private:
     // 60 Hz timed pacing (the default since 2026-11-30, N64_PACE60=0 off): timed pacing at swap interval 1 (a screen within
     // 1% of the game's rate, repeats skipped); see updateSwapInterval. Stepped aside while the game runs behind (paceFrame).
     bool timed1_ = false;
+    std::atomic<int> paceDeadlineUs_{0}; // setPaceDeadlineUs
+    int paceDeadlineLogged_ = -1;        // paceFrame: the floor last logged with N64_PACE_DEADLINE=1
+    int paceAdaptiveLogged_ = 0;         // paceFrame: -2 once "N64_PACE_ADAPTIVE on, but the screen is 65 Hz or more" is logged
+    std::atomic<bool> paceAdaptiveOn_{false}; // N64_PACE_ADAPTIVE=1 in effect (paceFrame sets it, collectTiming reads it)
+    pacelead::Adaptive adapt_;           // its extra lead, hold and counts (timingMutex_)
+    pacelead::LateTally adaptLate_;      // missed frames by the late test's reason, for the 5 s line (timingMutex_)
+    std::atomic<bool> paceCadence_{false}; // N64_PACE_ADAPTIVE=2: slips against the cadence slot can grow the lead too
+    pacelead::CadenceSlip cadSlip_;      // its cadence and slip counts (timingMutex_)
+    int64_t adaptLogNs_ = 0;             // paceFrame: the last 5 s adaptive lead line
     bool pace60Want_ = false, pace60Aside_ = false;
     int p60Frames_ = 0, p60Asides_ = 0, p60Begun_ = 0; int64_t p60From_ = 0;
     uint64_t refreshNs_ = 0;
@@ -246,6 +269,7 @@ private:
     MissNote missNotes_[8]; int missN_ = 0, fastWin_ = 0; int64_t fastT0_ = 0;
     double qSumNs_ = 0; int qN_ = 0, lateN_ = 0; // pace log: present call -> display, slots missed (timingMutex_)
     uint64_t lastTargetNs_ = 0, desiredNs_ = 0;
+    int64_t desiredShiftNs_ = 0; // N64_PACE_DESIRED_US: the desired time this much earlier than half a refresh
     int64_t pacedNs_ = 0; // timed pacing's sleeps, for takePacedMs
     bool pacedAhead_ = false; // paceAhead paced this frame already (run-ahead)
     bool bfiIdle_ = false;    // black frame insertion is on but the screen has no spare refresh (updateSwapInterval's log)

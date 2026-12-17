@@ -8,14 +8,11 @@ import org.junit.Test
 
 class ResNoteTest {
     @org.junit.Test
-    fun twoGbGreysFourAndEight() {
+    fun twoGbGetsTheMemoryNote() {
         val block = 1934L shl 20
         assertTrue("Pocket Block", ResNote.lowRam(block))
         assertFalse(ResNote.lowRam(4L shl 30))
         assertFalse("unknown memory", ResNote.lowRam(0))
-        for (v in listOf("4", "8", "4x")) assertTrue(v, ResNote.greyed(v, true))
-        for (v in listOf("1", "2")) assertFalse(v, ResNote.greyed(v, true))
-        assertFalse(ResNote.greyed("8", false))
         org.junit.Assert.assertEquals(ResNote.RAM, ResNote.text(block, "mali52"))
     }
 
@@ -27,6 +24,9 @@ class ResNoteTest {
         assertTrue(ResNote.lowGpu("adreno650"))
         assertTrue("Flip", ResNote.lowGpu("mali52"))
         assertTrue(ResNote.lowGpu("mali57"))
+        assertTrue("older Malis below the G610", ResNote.lowGpu("mali76"))
+        assertTrue(ResNote.lowGpu("mali78"))
+        assertFalse("Mali-G610", ResNote.lowGpu("mali610"))
         assertFalse("Thor / Odin 2 Portal", ResNote.lowGpu("adreno740"))
         assertFalse("Odin 3", ResNote.lowGpu("adreno830"))
         // The 8x note: the 830, 840 and 850 (2026-11-30), not an unmeasured 8xx.

@@ -17,10 +17,16 @@ import java.io.File
 enum class VideoKey(val key: String, private val base: String) {
     Resolution("resolution", "1"),
     Aspect("aspect", "auto"),
-    /** Crop edges (approved mockup 2026-11-09): lines of the N64's 240 off every edge, "0" off (display_opts.h cropOf). */
+    /** Crop edges (approved mockup 2026-11-09): lines of the N64's 240 off every edge, "0" off (display_opts.h cutOf);
+     *  Exact since the zoom mockup (2026-12-11) a share of the picture, "8%" (GameCrop.tenthsOf). */
     Crop("crop", "0"),
     /** Crop edges › Trim the game's border (2026-11-12, on by default): the black a game leaves round its picture (display_opts.h cutOf). */
     Trim("trim_border", "on"),
+    /** Crop edges › How (approved zoom mockup 2026-12-11, issue 25): "crop" ([Crop]'s amount off every edge) or "zoom" ([Zoom]). */
+    CropHow("crop_how", "crop"),
+    /** Crop edges › Zoom's size, percent, 70 to 150, 100 off: over 100 the picture bigger, only what runs off the screen cut
+     *  (display_opts.h zoomCut); below it smaller with a border all round (fitWhole; approved zoomout mockup 2026-12-11). */
+    Zoom("zoom", "100"),
     Integer("integer", "off"),
     Orientation("orientation", "landscape"),
     /** Screen orientation › Use it for (approved orient mockup 2026-12-07; video/ScreenTurn.kt): games, both, library. All games only. */
@@ -164,8 +170,8 @@ object VideoChoices {
         VideoChoice("auto", R.string.video_choice_auto, R.string.video_choice_renderer_auto_detail),
         VideoChoice("parallel", R.string.video_choice_parallel, R.string.video_choice_parallel_detail),
         VideoChoice("gliden64", R.string.video_choice_gliden64, R.string.video_choice_gliden64_detail))
-    /** Bundled drivers taken out 2026-12-05 (GpuRules.Driver): a saved pick of one runs as Auto. */
-    val REMOVED_DRIVERS = setOf("faux123", "r2", "apex", "purple", "duo", "k11")
+    /** Bundled drivers taken out 2026-12-05 and 2026-12-10 (purple19, turnipz) (GpuRules.Driver): a saved pick of one runs as Auto. */
+    val REMOVED_DRIVERS = setOf("faux123", "r2", "apex", "purple", "duo", "k11", "purple19", "turnipz")
     /** The bundled drivers this GPU can run ([gpuFamily]), then the ones the user added (queue 5k, [UserDrivers.listed]) as "user:<key>". */
     val driver get() = driversFor(gpuFamily) + userDrivers()
     private fun userDrivers() = UserDrivers.listed.map { d -> VideoChoice(d.value, 0, labelText = { d.name }, detailText = { w -> d.line(w) }) }
@@ -173,7 +179,7 @@ object VideoChoices {
     /** This device's GPU family, "adreno" or "mali" (null: not known, every driver listed); the launcher sets it ([familyOf]). */
     @Volatile var gpuFamily: String? = null
     /** Bundled drivers for one GPU family only (2026-12-07). */
-    private val ADRENO_DRIVERS = setOf("bundled", "turnip", "purple19", "turnipz", "armsx2")
+    private val ADRENO_DRIVERS = setOf("bundled", "turnip", "joey64")
     private val MALI_DRIVERS = setOf("malisx2", "panvk")
     /** The bundled choices shown on [family]: Auto and System everywhere, the Turnip family on Adreno, malisx2 and PanVK on Mali. */
     fun driversFor(family: String?): List<VideoChoice> = when (family) {
@@ -198,9 +204,7 @@ object VideoChoices {
         VideoChoice("bundled", R.string.video_choice_driver_bundled, R.string.video_choice_driver_adreno_only),
         // Every bundled driver by name (2026-11-15, the driver trial's list: GpuRules.Driver), for testers to pick one.
         named("turnip", "Turnip Gen8", R.string.video_choice_driver_turnip_detail),
-        named("purple19", "Mr Purple T19", R.string.video_choice_driver_purple19_detail),
-        named("turnipz", "TurnipZ", R.string.video_choice_driver_turnipz_detail),
-        named("armsx2", "ARMSX2 Turnip", R.string.video_choice_driver_armsx2_detail),
+        named("joey64", "Joey64 Turnip", R.string.video_choice_driver_joey64_detail),
         named("malisx2", "malisx2", R.string.video_choice_driver_malisx2_detail),
         named("panvk", "PanVK", R.string.video_choice_driver_panvk_detail),
         VideoChoice("system", R.string.video_choice_driver_system, R.string.video_choice_driver_system_detail))
@@ -222,14 +226,25 @@ object VideoChoices {
     /** All games' Widescreen and 60 fps (a game's own popup lists its versions instead). */
     val extrasAll = listOf(VideoChoice("off", R.string.common_off, R.string.video_choice_extras_off_detail),
         VideoChoice("auto", R.string.video_choice_extras_auto))
-    /** Crop edges' named amounts; any other even amount up to 32 is Exact. */
+    /** Crop edges' named amounts (lines of 240); Exact is a share of the picture, 0-15% ([CROP_STEPS]). */
     val crop = listOf(
         VideoChoice("0", R.string.common_off, R.string.crop_choice_off_detail),
         VideoChoice("4", R.string.crop_choice_thin, R.string.crop_choice_thin_detail),
         VideoChoice("8", R.string.crop_choice_normal, R.string.crop_choice_normal_detail),
         VideoChoice("12", R.string.crop_choice_wide, R.string.crop_choice_wide_detail),
         VideoChoice("16", R.string.crop_choice_widest, R.string.crop_choice_widest_detail))
-    val CROP_STEPS: List<Int> = (0..32 step 2).toList()
+    /** Crop edges › Exact: percent of the picture off each edge, 1% steps (approved zoom mockup 2026-12-11). */
+    val CROP_STEPS: List<Int> = (0..15).toList()
+    /** Crop edges › Zoom's named sizes, percent; Exact is any of [ZOOM_STEPS]. */
+    val zoom = listOf(
+        VideoChoice("85", R.string.zoom_choice_smaller, R.string.zoom_choice_smaller_detail),
+        VideoChoice("100", R.string.common_off, R.string.zoom_choice_off_detail),
+        VideoChoice("110", R.string.zoom_choice_little, R.string.zoom_choice_little_detail),
+        VideoChoice("120", R.string.zoom_choice_more, R.string.zoom_choice_more_detail))
+    val ZOOM_STEPS: List<Int> = (70..150).toList()
+    /** Crop edges › How. */
+    val cropHow = listOf(VideoChoice("crop", R.string.crop_how_crop, R.string.crop_how_crop_detail),
+        VideoChoice("zoom", R.string.crop_how_zoom, R.string.crop_how_zoom_detail))
     val supersample = listOf(
         VideoChoice("off", R.string.common_off), VideoChoice("1/2", R.string.video_choice_2x), VideoChoice("1/4", R.string.video_choice_4x),
         VideoChoice("1/8", R.string.video_choice_8x))
@@ -247,6 +262,8 @@ object VideoChoices {
         VideoKey.Supersample -> supersample
         VideoKey.Widescreen, VideoKey.Fps -> extrasAll
         VideoKey.Crop -> crop
+        VideoKey.CropHow -> cropHow
+        VideoKey.Zoom -> zoom
         else -> onOff
     }
 
@@ -256,7 +273,8 @@ object VideoChoices {
         ?: if (key == VideoKey.Driver && (value.startsWith(UserDriver.PREFIX) || value in REMOVED_DRIVERS)) words.get(R.string.video_choice_auto)
         // A game's own Widescreen / 60 fps: the version's cheat name, as its popup names it.
         else if (key == VideoKey.Widescreen || key == VideoKey.Fps) GameExtras.fpsLabel(value)
-        else if (key == VideoKey.Crop) words.get(R.string.crop_choice_exact_lines, value) else value
+        else if (key == VideoKey.Crop) words.get(R.string.crop_choice_crop_pct, GameCrop.percentOf(value))
+        else if (key == VideoKey.Zoom) words.get(R.string.crop_choice_zoom_pct, value.toIntOrNull() ?: 100) else value
 }
 
 /** Video settings with every key filled in: All games over the defaults, then a game's own keys. */
@@ -300,6 +318,8 @@ data class VideoSettings(val values: Map<VideoKey, String>) {
         fun toJson(m: Map<VideoKey, String>) = JSONObject().apply { put("version", 1); for ((k, v) in m) put(k.key, v) }
         fun fromJson(o: JSONObject): Map<VideoKey, String> = o.keys().asSequence().mapNotNull { k ->
             VideoKey.of(k)?.let { it to o.optString(k) }?.takeIf { it.second.isNotEmpty() }
+                // A driver saved by its old id (armsx2 until 2026-12-15) reads as the id it became.
+                ?.let { if (it.first == VideoKey.Driver) it.first to (com.joeysretro.joey64.GpuRules.Driver.canonical(it.second) ?: it.second) else it }
         }.toMap()
 
         /** Brightness, contrast and saturation in percent (-50..50); gamma in tenths (5..20). */
@@ -357,6 +377,16 @@ data class VideoApply(
             // Look's Sharp preset no longer turns on the sharp-pixels drawing (Picture mockup's Q1, 2026-11-08):
             // that is Shader's Sharp pixels now (Auto gives it at Native on most screens).
             return VideoApply(opts, env)
+        }
+
+        /**
+         * parallel-RDP's N64 filter options (not the resolution) that differ between Look at scale [from] and at [to]: what
+         * an Upscale hotkey must send so Look Auto follows this play's resolution (settings audit 2026-12-10).
+         */
+        fun lookChanged(v: VideoSettings, from: Int, to: Int): Map<String, String> {
+            if (from == to) return emptyMap()
+            val was = of(v, true, from).coreOptions
+            return of(v, true, to).coreOptions.filter { (k, value) -> k != "mupen64plus-parallel-rdp-upscaling" && was[k] != value }
         }
 
         /** The picture's shape as W:H (0:0 = stretch to the screen); Auto takes the widescreen code's [widescreen] shape. */

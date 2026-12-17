@@ -1,0 +1,60 @@
+package com.joeysretro.joey64.saves
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class SettingsMirrorTest {
+    private fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            for ((name, data) in entries) { z.putNextEntry(ZipEntry(name).apply { time = 1_577_836_800_000L }); z.write(data); z.closeEntry() }
+        }
+        return out.toByteArray()
+    }
+
+    @Test fun sameSettingsFromTwoModelsHashAlike() {
+        val a = zip(AppBackup.MANIFEST to """{"model":"AYN Odin3"}""".toByteArray(), "library.json" to "[1,2]".toByteArray())
+        val b = zip(AppBackup.MANIFEST to """{"model":"Retroid Pocket 5"}""".toByteArray(), "library.json" to "[1,2]".toByteArray())
+        assertNotEquals(SettingsMirror.sha(a), SettingsMirror.sha(b))
+        assertEquals(SettingsMirror.contentSha(a), SettingsMirror.contentSha(b))
+    }
+
+    @Test fun changedSettingsHashDifferently() {
+        val a = zip(AppBackup.MANIFEST to "{}".toByteArray(), "library.json" to "[1,2]".toByteArray())
+        val b = zip(AppBackup.MANIFEST to "{}".toByteArray(), "library.json" to "[1,3]".toByteArray())
+        val c = zip(AppBackup.MANIFEST to "{}".toByteArray(), "library2.json" to "[1,2]".toByteArray())
+        assertNotEquals(SettingsMirror.contentSha(a), SettingsMirror.contentSha(b))
+        assertNotEquals(SettingsMirror.contentSha(a), SettingsMirror.contentSha(c))
+    }
+
+    /** A copy without a file the last copy had removes it here; new local files and device-only ones stay (M1). */
+    @Test fun removedOnTheOtherDeviceGoesHere() {
+        val last = zip(AppBackup.MANIFEST to "{}".toByteArray(), "files/video/all.json" to "{}".toByteArray(),
+            "files/video/games/Mario Kart 64 (USA).json" to "{}".toByteArray(), "files/controls/profiles/8bitdo.json" to "{}".toByteArray(),
+            "files/controls/seen.txt" to "a".toByteArray(), "files/video/slang/failed.json" to "[]".toByteArray(), "library.json" to "{}".toByteArray())
+        val now = zip(AppBackup.MANIFEST to "{}".toByteArray(), "files/video/all.json" to "{}".toByteArray(), "library.json" to "{}".toByteArray())
+        val before = SettingsMirror.settingsEntries(last)
+        assertEquals(5, before.size)
+        assertEquals(listOf("files/controls/profiles/8bitdo.json", "files/video/games/Mario Kart 64 (USA).json"),
+            SettingsMirror.removedSince(before, SettingsMirror.settingsEntries(now)))
+        // Nothing noted yet (first copy after an update or a move): nothing removed.
+        assertEquals(emptyList<String>(), SettingsMirror.removedSince(null, SettingsMirror.settingsEntries(now)))
+        // A file made here since (in neither copy) isn't in the list.
+        assertEquals(false, SettingsMirror.removedSince(before, emptySet()).contains("files/audio/all.json"))
+    }
+
+    @org.junit.Test fun onlyWellFormedSettingsNamesCanBeRemoved() {
+        val invalid = setOf("video/all.json", "files/video/../unrelated", "files/video/./all.json",
+            "files/video//all.json", "files/video/a\\b", "files/video/line\nfiles/audio/all.json",
+            "files/video/bad\rname", "files/video/all.json.part")
+        val ok = "files/video/games/Mario Kart 64 (USA).json"
+        val names = invalid + ok
+        val bytes = zip(*names.map { it to byteArrayOf(1) }.toTypedArray())
+        assertEquals(setOf(ok), SettingsMirror.settingsEntries(bytes))
+        assertEquals(listOf(ok), SettingsMirror.removedSince(names, emptySet()))
+    }
+}

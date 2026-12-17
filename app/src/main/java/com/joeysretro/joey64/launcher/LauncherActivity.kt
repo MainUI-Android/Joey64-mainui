@@ -255,8 +255,7 @@ class LauncherActivity : ComponentActivity() {
                 }
             }
             val filter = android.content.IntentFilter("com.joeysretro.joey64.RA_FAKE")
-            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, android.content.Context.RECEIVER_EXPORTED)
-            else registerReceiver(receiver, filter)
+            androidx.core.content.ContextCompat.registerReceiver(this, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
             raFake = receiver
             // adb shell am broadcast -a com.joeysretro.joey64.SHOW --es what <screen>: a screen that can't
             // otherwise be reached without changing the device's setup, with made-up data, for checks (light
@@ -301,8 +300,7 @@ class LauncherActivity : ComponentActivity() {
                 }
             }
             val showFilter = android.content.IntentFilter("com.joeysretro.joey64.SHOW")
-            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(show, showFilter, android.content.Context.RECEIVER_EXPORTED)
-            else registerReceiver(show, showFilter)
+            androidx.core.content.ContextCompat.registerReceiver(this, show, showFilter, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
             debugShow = show
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -653,7 +651,7 @@ private fun LauncherApp(model: LibraryModel, importModel: ImportModel, fzModel: 
             if (home) updates.prompt.collectAsStateWithLifecycle().value?.let { UpdatePopup(it, updates) }
             com.joeysretro.joey64.launcher.screens.NeedsControllerPopup(model)
             // A controller that connects: which player it is (approved newpad3 mockup 2026-11-17).
-            com.joeysretro.joey64.launcher.screens.NewControllerHost(enabled = home && s?.setupDone == true && place != RailPlace.Controls)
+            com.joeysretro.joey64.launcher.screens.NewControllerHost(enabled = home && s?.setupDone == true && place != RailPlace.Controls && gameSettingsFor == null)
             // Netplay: a game's options › Netplay, and the room screens wherever a room was opened or joined.
             if (home) com.joeysretro.joey64.launcher.screens.NetplayGamePopup(model)
             if (home) com.joeysretro.joey64.launcher.screens.NetplayRoomPopups(model)

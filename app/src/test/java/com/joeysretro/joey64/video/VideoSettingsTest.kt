@@ -11,6 +11,15 @@ import org.junit.rules.TemporaryFolder
 class VideoSettingsTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun pacingGoesByTheRateTheGameRunsAt() {
+        assertEquals(120f, ScreenRefresh.gameRate(listOf(60f, 120f), 120f))
+        assertEquals(60f, ScreenRefresh.gameRate(listOf(60f, 144f), 144f)) // 60/144 Hz phone: the game runs at 60
+        assertEquals(120f, ScreenRefresh.gameRate(listOf(60f, 90f, 120f, 165f), 165f))
+        assertEquals(59.94f, ScreenRefresh.gameRate(listOf(59.94f), 59.94f))
+        assertEquals(144f, ScreenRefresh.gameRate(listOf(144f), 144f)) // no 60 Hz multiple: the window stays as it is
+        assertEquals(0f, ScreenRefresh.gameRate(emptyList(), 0f))
+    }
+
     @Test fun defaultsAreTodaysPicture() {
         val v = VideoSettings.DEFAULTS
         assertEquals(1, v.int(VideoKey.Resolution))
@@ -143,9 +152,12 @@ class VideoSettingsTest {
         assertEquals(0, VideoSettings.DEFAULTS.int(VideoKey.Crop))
         assertEquals("Off", VideoChoices.label(com.joeysretro.joey64.TestWords, VideoKey.Crop, "0"))
         assertEquals("Normal", VideoChoices.label(com.joeysretro.joey64.TestWords, VideoKey.Crop, "8"))
-        assertEquals("Exact, 10 lines", VideoChoices.label(com.joeysretro.joey64.TestWords, VideoKey.Crop, "10"))
-        assertEquals(listOf(0, 2, 4), VideoChoices.CROP_STEPS.take(3))
-        assertEquals(32, VideoChoices.CROP_STEPS.last())
+        assertEquals("Crop · 4%", VideoChoices.label(com.joeysretro.joey64.TestWords, VideoKey.Crop, "10"))
+        assertEquals("Crop · 8%", VideoChoices.label(com.joeysretro.joey64.TestWords, VideoKey.Crop, "8%"))
+        assertEquals(listOf(0, 1, 2), VideoChoices.CROP_STEPS.take(3))
+        assertEquals(15, VideoChoices.CROP_STEPS.last())
+        assertEquals(70 to 150, VideoChoices.ZOOM_STEPS.first() to VideoChoices.ZOOM_STEPS.last())
+        assertEquals("crop", VideoSettings.DEFAULTS[VideoKey.CropHow]); assertEquals(100, VideoSettings.DEFAULTS.int(VideoKey.Zoom))
         // It changes while the game runs, so it isn't a start-only row.
         assertFalse(VideoKey.Crop in VideoKey.AT_START)
     }
@@ -153,8 +165,21 @@ class VideoSettingsTest {
     @Test fun driverListFollowsTheGpuFamily() {
         val adreno = VideoChoices.driversFor("adreno").map { it.value }
         val mali = VideoChoices.driversFor("mali").map { it.value }
-        assertEquals(listOf("auto", "bundled", "turnip", "purple19", "turnipz", "armsx2", "system"), adreno)
+        assertEquals(listOf("auto", "bundled", "turnip", "joey64", "system"), adreno)
         assertEquals(listOf("auto", "malisx2", "panvk", "system"), mali)
-        assertEquals(9, VideoChoices.driversFor(null).size)
+        assertEquals(7, VideoChoices.driversFor(null).size)
+    }
+
+    // Settings audit 2026-12-10: the Upscale hotkeys send Look Auto's filters for the new resolution, and nothing for a pick.
+    @Test fun lookFollowsTheHotkeyScaleOnlyForAuto() {
+        val auto = VideoSettings.DEFAULTS
+        assertEquals(mapOf("mupen64plus-parallel-rdp-vi-aa" to "False", "mupen64plus-parallel-rdp-vi-bilinear" to "False"),
+            VideoApply.lookChanged(auto, 1, 4))
+        assertEquals(mapOf("mupen64plus-parallel-rdp-vi-aa" to "True", "mupen64plus-parallel-rdp-vi-bilinear" to "True"),
+            VideoApply.lookChanged(auto, 4, 1))
+        assertTrue(VideoApply.lookChanged(auto, 2, 4).isEmpty())
+        assertTrue(VideoApply.lookChanged(auto, 4, 4).isEmpty())
+        val original = VideoSettings(VideoSettings.LOOKS.getValue("original"))
+        assertTrue(VideoApply.lookChanged(original, 1, 4).isEmpty())
     }
 }

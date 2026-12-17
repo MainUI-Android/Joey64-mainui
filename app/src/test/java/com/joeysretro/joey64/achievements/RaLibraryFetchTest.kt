@@ -49,4 +49,28 @@ class RaLibraryFetchTest {
         assertFalse(game.has("sets"))
         assertEquals(0, game.getInt("unlocked"))
     }
+
+    /** The server's Unknown Emulator warning is listed but never counted, earned or not (2026-12-14: it showed as earned). */
+    @Test fun warningNotCounted() {
+        val withWarn = JSONObject(answer.toString())
+        withWarn.getJSONArray("Sets").getJSONObject(0).getJSONArray("Achievements").put(JSONObject(
+            """{"ID":${RaAchievement.WARNING_ID},"Title":"Warning: Unknown Emulator","Description":"d","Flags":3,"Points":0,"BadgeName":"0"}"""))
+        val (game, listJson) = RaLibraryFetch.build("abc", withWarn, setOf(101, 200, RaAchievement.WARNING_ID))!!
+        assertEquals(3, game.getInt("achievements"))
+        assertEquals(2, game.getInt("unlocked"))
+        assertEquals(RaLibraryFetch.FETCH_VERSION, game.getInt("fetchedV"))
+        val g = RaGame.parse(1, game, 0)
+        assertEquals(2, g.sets[0].achievements)
+        assertEquals(1, g.sets[0].unlocked)
+        assertTrue(RaAchievement.parseList(listJson).any { it.isWarning })
+    }
+
+    /** Hardcore unlocks are marked Hardcore (h=0 alone showed them Casual), and look-ups carry no unlock time. */
+    @Test fun hardcoreMarkedNoTime() {
+        val (_, listJson) = RaLibraryFetch.build("abc", answer, setOf(101, 200), setOf(200))!!
+        val list = RaAchievement.parseList(listJson)
+        assertEquals(1, list.first { it.id == 101 }.unlocked)
+        assertEquals(3, list.first { it.id == 200 }.unlocked)
+        assertEquals(0L, list.first { it.id == 200 }.unlockTime)
+    }
 }

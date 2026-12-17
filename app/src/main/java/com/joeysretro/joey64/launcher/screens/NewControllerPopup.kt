@@ -42,7 +42,7 @@ import com.joeysretro.joey64.launcher.theme.JoeyTheme
  * above follow). B is Not now.
  */
 @Composable
-fun NewControllerCard(card: NewPadCard, onSettings: (ConnectSettings) -> Unit, onPick: (Int) -> Unit) {
+fun NewControllerCard(card: NewPadCard, onSettings: (ConnectSettings) -> Unit, inGame: Boolean = true, onPick: (Int) -> Unit) {
     var settings by remember { mutableStateOf(card.settings) }
     val view = remember(settings) { NewPadCard(card.set, card.pad, card.seen, card.layout, settings) }
     fun change(s: ConnectSettings) { settings = s; onSettings(s) }
@@ -56,7 +56,7 @@ fun NewControllerCard(card: NewPadCard, onSettings: (ConnectSettings) -> Unit, o
                 JoeyRow(r.label, if (i == 0) Modifier.initialFocus() else Modifier, detail = r.detail,
                     trailing = { _ -> Text(r.who, style = JoeyTheme.type.note, color = c.textDim) }) { onPick(r.player) }
             }
-            JoeyRow(stringResource(R.string.newpad_not_now), detail = view.notNowDetail(cardWords)) { onPick(-1) }
+            JoeyRow(stringResource(R.string.newpad_not_now), detail = view.notNowDetail(cardWords, inGame)) { onPick(-1) }
             SectionLabel(stringResource(R.string.newpad_section_every))
             CycleRow(stringResource(R.string.newpad_row_when), null, androidx.compose.ui.res.stringResource(settings.ask.label)) { step ->
                 change(settings.copy(ask = AskWhen.entries[(settings.ask.ordinal + step + AskWhen.entries.size) % AskWhen.entries.size]))
@@ -83,7 +83,8 @@ private fun CycleRow(label: String, detail: String?, value: String, onStep: (Int
 /**
  * The launcher's side (approved newpad3 mockup, screens 3, 5 and 6): a controller that connects while the launcher is up,
  * or one never seen that was already connected when it opened, gets the card, one at a time, once no other card is open.
- * Not while [enabled] is false (first run, the Controls page: its editor holds All games and would write over the answer).
+ * Not while [enabled] is false (first run, the Controls page or Game settings: their editor holds All games and would
+ * write over the answer).
  */
 @Composable
 internal fun NewControllerHost(enabled: Boolean) {
@@ -99,7 +100,9 @@ internal fun NewControllerHost(enabled: Boolean) {
     DisposableEffect(Unit) {
         val im = context.getSystemService(InputManager::class.java)
         val l = object : InputManager.InputDeviceListener {
-            override fun onInputDeviceAdded(id: Int) = offer(id, true)
+            // Not while a game is up (the launcher stays under it in this process): the game's own card asks, and this
+            // one asked again over the library on the way back (settings audit round 2, P4).
+            override fun onInputDeviceAdded(id: Int) { if (!com.joeysretro.joey64.MainActivity.gameRunning) offer(id, true) }
             override fun onInputDeviceRemoved(id: Int) {
                 queue = queue.filter { it.first != id }
                 if (shown?.first == id) shown = null
@@ -128,7 +131,7 @@ internal fun NewControllerHost(enabled: Boolean) {
     }
     val (id, card) = shown ?: return
     androidx.compose.runtime.key(id) {
-        NewControllerCard(card, { store.saveConnecting(it) }) { p ->
+        NewControllerCard(card, { store.saveConnecting(it) }, inGame = false) { p ->
             NewPads.answer(store, card, InputDevice.getDevice(id), p)
             JLog.i(TAG, "controls: ${card.pad.name} " + if (p < 0) "not now" else "is player ${p + 1}")
             shown = null

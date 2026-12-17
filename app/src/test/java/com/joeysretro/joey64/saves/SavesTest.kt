@@ -112,4 +112,37 @@ class SavesTest {
         assertEquals(o, SavesOptions.fromJson(JSONObject(o.toJson().toString())))
         assertEquals(ContinueFrom.Auto, SavesOptions.fromJson(JSONObject("""{"continueFrom":"Newest"}""")).continueFrom)
     }
+
+    // Settings audit 2026-12-10: Always on Auto save state goes on from the auto save state, whatever Continue from was.
+    @Test fun alwaysFromPlaySetsContinueFrom() {
+        val kept = SavesOptions(continueOnPlay = ContinueOnPlay.Ask, continueFrom = ContinueFrom.Manual)
+        val auto = kept.alwaysFromPlay(fresh = false)
+        org.junit.Assert.assertEquals(ContinueOnPlay.Always, auto.continueOnPlay)
+        org.junit.Assert.assertEquals(ContinueFrom.Auto, auto.continueFrom)
+        val fresh = kept.alwaysFromPlay(fresh = true)
+        org.junit.Assert.assertEquals(ContinueOnPlay.Never, fresh.continueOnPlay)
+        org.junit.Assert.assertEquals(ContinueFrom.Manual, fresh.continueFrom)
+    }
+
+    /** Increment save state automatically (approved slotinc mockup 2026-12-14): slots past 10 and the two settings. */
+    @Test fun incrementSlots() {
+        assertEquals("Mario.state10", StateSlots.fileName("Mario", 11))
+        assertEquals("Mario.state998", StateSlots.fileName("Mario", 999))
+        assertEquals(1, StateSlots.slotOf("Mario", "Mario.state"))
+        assertEquals(10, StateSlots.slotOf("Mario", "Mario.state9"))
+        assertEquals(13, StateSlots.slotOf("Mario", "Mario.state12"))
+        assertEquals(null, StateSlots.slotOf("Mario", "Mario.state.auto"))
+        assertEquals(null, StateSlots.slotOf("Mario", "Mario.state.auto2"))
+        assertEquals(null, StateSlots.slotOf("Mario", "Mario.state3.png"))
+        assertEquals(null, StateSlots.slotOf("Mario", "Mario.state03"))
+        assertEquals(null, StateSlots.slotOf("Mario", "Mario Kart.state"))
+        assertFalse(StateSlots.isAuto(11))
+        assertFalse(StateSlots.isAuto(999))
+        assertEquals("Slot 12", StateSlots.label(com.joeysretro.joey64.TestWords, 12))
+        val d = SavesOptions()
+        assertFalse(d.increment); assertEquals(0, d.incrementKeep)
+        val o = SavesOptions.fromJson(SavesOptions(increment = true, incrementKeep = 20).toJson())
+        assertTrue(o.increment); assertEquals(20, o.incrementKeep)
+        assertEquals(999, SavesOptions.fromJson(org.json.JSONObject("""{"incrementKeep":5000}""")).incrementKeep)
+    }
 }

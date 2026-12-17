@@ -11,8 +11,9 @@ import java.io.File
  *
  * - 2 GB of memory or less (total RAM up to 2.2 GB as Android reports it): [RAM]. Pocket Block (1934 MB): every test
  *   game below 60 fps at 2x, and 4x died at start twice.
- * - A GPU in the lower tier: an Adreno below 730 but the 722, or a Mali-G31/G51/G52/G57 (the Flip's G52: every bench
- *   game below 60 at 2x): [GPU].
+ * - A GPU in the lower tier: an Adreno below 730 but the 722, or a Mali below the G610: G31/G51/G52/G57 (the Flip's G52:
+ *   every bench game below 60 at 2x), and since 2026-12-14 the G71/G72/G76 and G68/G77/G78 too (players' 4x reports: a
+ *   Mali-G76 ran NNSE at 40 fps with 15779 underruns; Adreno 613 and 710 players, already in this tier, 12-13 fps): [GPU].
  * - Both: the 2 GB text, the stronger one.
  * - A GPU in the middle tier: an Adreno 730-749 (8 Gen 1, 8 Gen 2, 2026-11-17: 2x with Sharp looks
  *   as good as 4x where 4x runs slow; Thor reports 53-57 4x: Mario Tennis
@@ -33,18 +34,11 @@ import java.io.File
 object ResNote {
     val GPU = R.string.resnote_gpu
     val RAM = R.string.resnote_ram
-    /**
-     * 4x and 8x greyed on a 2 GB device (2026-12-06): Pocket Block 4x killed by lmkd 8 s in,
-     * RG353P 4x at 8 fps with 164 MB in swap, both fine at 2x (2026-11-30). A saved 4x or 8x runs at [RAM_TOP]x there.
-     */
-    val NEEDS_RAM = R.string.resnote_needs_ram
-    const val RAM_TOP = 2
+    // 4x and 8x stay choosable on a 2 GB device (2026-12-11; greyed and capped at 2x from 2026-12-06): the [RAM] note
+    // says they will run out of memory (2026-12-12: the Pocket Block closed all 5 games at 4x on both builds). Pocket Block: Perfect Dark 4x killed at ~1.2 GB on every build, RG353P 4x 8 fps in swap.
 
     /** Whether [totalMem] bytes is a 2 GB device (the note's [RAM_LIMIT] rule). */
     fun lowRam(totalMem: Long) = totalMem in 1..RAM_LIMIT
-
-    /** Whether Resolution's choice [value] is greyed on a device with [lowRam]. */
-    fun greyed(value: String, lowRam: Boolean) = lowRam && (value.removeSuffix("x").toIntOrNull() ?: 0) > RAM_TOP
 
     /** This device's total memory, as ActivityManager counts it. */
     fun totalMem(context: Context): Long {
@@ -96,7 +90,7 @@ object ResNote {
     /** 2.2 GB, in bytes, as ActivityManager's totalMem counts them. */
     const val RAM_LIMIT = 2_200L * 1024 * 1024
 
-    private val LOW_MALI = setOf(31, 51, 52, 57)
+    private val LOW_MALI = setOf(31, 51, 52, 57, 68, 71, 72, 76, 77, 78)
 
     /** Whether the GPU of [familyKey] (GpuRules.familyKey: "adreno722", "mali52") is in the lower tier. */
     fun lowGpu(familyKey: String?): Boolean {

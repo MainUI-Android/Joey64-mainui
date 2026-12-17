@@ -24,7 +24,7 @@ class OnScreenTest {
         assertEquals(StatsSize.Medium, o.size)
         assertEquals(9, o.custom.size)
         assertTrue(StatsLine.Game in o.custom)
-        assertEquals(StatsLayout.Auto, o.layout)
+        assertEquals(StatsBackground.Dimmed, o.background)
         assertEquals(StatsGraph.Line, o.graph)
         assertFalse(StatsLine.Ram in o.custom); assertFalse(StatsLine.Driver in o.custom)
         assertTrue(o.popStates && o.popScreenshots && o.popReset)
@@ -33,15 +33,15 @@ class OnScreenTest {
 
     @Test fun simpleIsOneLine() {
         val rows = StatsText.rows(com.joeysretro.joey64.TestWords, sample, OnScreen(stats = StatsMode.Simple).lines)
-        assertEquals(listOf(StatsRow("20 FPS · 100%")), rows)
+        assertEquals(listOf(StatsRow("20 FPS · 60 VPS · 100%")), rows)
         // Under 100% (and FPS under 10) the number is padded with figure spaces, so the line keeps its length.
         val slow = StatsText.rows(com.joeysretro.joey64.TestWords, sample.copy(fps = 8.0, speed = 99.0), OnScreen(stats = StatsMode.Simple).lines)
-        assertEquals("\u20078 FPS · \u200799%", slow.single().text)
+        assertEquals("\u20078 FPS · 60 VPS · \u200799%", slow.single().text)
         assertEquals(rows.single().text.length, slow.single().text.length)
     }
 
     @Test fun fullAsTheMockup() {
-        val rows = StatsText.rows(com.joeysretro.joey64.TestWords, sample, OnScreen(stats = StatsMode.Full).lines)
+        val rows = StatsText.rows(com.joeysretro.joey64.TestWords, sample, StatsLine.entries.toSet())
         assertEquals(listOf("20 FPS · 60 VPS · 100%", "Frame 16.6 ms · slowest 30.1", "", "CPU 38% · GPU 52%", "Battery 78% · 36°C",
             "RAM 2.1 of 12 GB", "AYN Thor · SM8550 · Adreno 740", "Turnip Gen8 V38 · parallel-RDP 2x", "Joey64 0.1 (c7b494b)"), rows.map { it.text })
         assertTrue(rows[2].graph)
@@ -51,7 +51,7 @@ class OnScreenTest {
 
     @Test fun cornerFoldsTheGameSettingsIntoOneLine() {
         // Resolution is left out: the renderer line already says 2x (mockup 2 screen 3).
-        val rows = StatsText.rows(com.joeysretro.joey64.TestWords, sample.copy(game = game), OnScreen(stats = StatsMode.Full).lines)
+        val rows = StatsText.rows(com.joeysretro.joey64.TestWords, sample.copy(game = game), StatsLine.entries.toSet())
         assertEquals("Run-ahead 2 · Overclock 2x", rows[6].text)
         assertEquals("AYN Thor · SM8550 · Adreno 740", rows[7].text)
         val noRenderer = StatsText.rows(com.joeysretro.joey64.TestWords, sample.copy(game = game), StatsLine.entries.toSet() - StatsLine.Renderer)
@@ -61,7 +61,7 @@ class OnScreenTest {
     }
 
     @Test fun downTheSideAsMockup2() {
-        val rows = StatsText.sideRows(com.joeysretro.joey64.TestWords, sample.copy(game = game), OnScreen(stats = StatsMode.Full).lines)
+        val rows = StatsText.sideRows(com.joeysretro.joey64.TestWords, sample.copy(game = game), StatsLine.entries.toSet())
         assertEquals(listOf("FPS" to "20", "VPS" to "60", "Speed" to "100%", "Frame" to "16.6 ms", "Slowest" to "30.1"),
             rows.take(5).map { it.text to it.value })
         assertTrue(rows[5].graph)
@@ -74,10 +74,10 @@ class OnScreenTest {
         assertEquals(listOf("AYN Thor", "SM8550", "Adreno 740", "Turnip Gen8 V38", "parallel-RDP", "Joey64 0.1"), rows.drop(17).map { it.text })
         assertTrue(rows.drop(17).all { it.dim })
         // No game settings changed: no THIS GAME, and the renderer keeps its 2x.
-        val plain = StatsText.sideRows(com.joeysretro.joey64.TestWords, sample, OnScreen(stats = StatsMode.Full).lines)
+        val plain = StatsText.sideRows(com.joeysretro.joey64.TestWords, sample, StatsLine.entries.toSet())
         assertFalse(plain.any { it.heading })
         assertTrue(plain.any { it.text == "parallel-RDP 2x" })
-        assertEquals(listOf("FPS" to "20", "Speed" to "100%"), StatsText.sideRows(com.joeysretro.joey64.TestWords, sample, OnScreen(stats = StatsMode.Simple).lines).map { it.text to it.value })
+        assertEquals(listOf("FPS" to "20", "VPS" to "60", "Speed" to "100%"), StatsText.sideRows(com.joeysretro.joey64.TestWords, sample, OnScreen(stats = StatsMode.Simple).lines).map { it.text to it.value })
     }
 
     @Test fun unknownValuesLeaveTheirPartOut() {
@@ -102,7 +102,7 @@ class OnScreenTest {
     @Test fun savedAndReadBack() {
         val store = OnScreenStore(tmp.root)
         assertEquals(OnScreen(), store.read())
-        val o = OnScreen(StatsMode.Custom, StatsCorner.BottomLeft, StatsSize.Large, StatsLayout.Side, StatsGraph.Bars,
+        val o = OnScreen(StatsMode.Custom, StatsCorner.BottomLeft, StatsSize.Large, StatsBackground.Black, StatsGraph.Bars,
             setOf(StatsLine.Fps, StatsLine.Ram), popStates = false, popScreenshots = false, popReset = false)
         store.save(o)
         assertEquals(o, OnScreenStore(tmp.root).read())
@@ -161,5 +161,22 @@ class OnScreenTest {
         assertTrue(off.shows(p(K.Rewind, "Can't go further back", warn = true)))
         val back = OnScreen.fromJson(off.toJson())
         assertEquals(off, back)
+    }
+
+    /** 2026-12-14: Full is Custom's default lines, Simple FPS, VPS and Speed. */
+    @Test fun fullIsCustomsDefault() {
+        assertEquals(StatsLine.CUSTOM_DEFAULT, OnScreen(stats = StatsMode.Full).lines)
+        assertEquals(setOf(StatsLine.Fps, StatsLine.Vps, StatsLine.Speed), OnScreen(stats = StatsMode.Simple).lines)
+        assertFalse(StatsLine.Ram in OnScreen(stats = StatsMode.Full).lines || StatsLine.Driver in OnScreen(stats = StatsMode.Full).lines)
+    }
+
+    /** 2026-12-14: the hotkey skips Custom while its lines are the default (the same as Full). */
+    @Test fun hotkeySkipsUnchangedCustom() {
+        val plain = OnScreen()
+        assertEquals(listOf(StatsMode.Simple, StatsMode.Full, StatsMode.Off, StatsMode.Off),
+            StatsMode.entries.map { plain.copy(stats = it).nextStats })
+        val own = OnScreen(custom = setOf(StatsLine.Fps, StatsLine.Ram))
+        assertEquals(listOf(StatsMode.Simple, StatsMode.Full, StatsMode.Custom, StatsMode.Off),
+            StatsMode.entries.map { own.copy(stats = it).nextStats })
     }
 }

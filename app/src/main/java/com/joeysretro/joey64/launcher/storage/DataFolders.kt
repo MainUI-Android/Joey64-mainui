@@ -40,6 +40,9 @@ object DataFolders {
  */
 object SrmSync {
     private const val TAG = "Joey64SrmSync"
+
+    /** [name]'s path in saves/: a Transfer Pak copy is in a folder of its own ("transferpak/<game>.srm"). */
+    fun savePath(name: String): List<String> = listOf(DataKind.Saves.dir) + name.split('/')
     private const val PREFS = "srm_sync"
 
     /** When each file was last in step with the picked folder (its working copy's time), by key. */
@@ -65,8 +68,38 @@ object SrmSync {
      * "<save name>.ndd.disk_save", 2026-11-07).
      */
     fun names(saveName: String) = listOf("$saveName.srm", "$saveName.ndd.disk_save", "$saveName.d64.disk_save")
-    /** What goes to and from the picked folder: [names] and each player's Transfer Pak Game Boy save copy (not on the Saves page). */
-    private fun syncNames(saveName: String) = names(saveName) + (1..4).map { com.joeysretro.joey64.controls.GameBoyFiles.saveFileName(saveName, it) }
+    /**
+     * What goes to and from the picked folder: [names] and each player's Transfer Pak Game Boy save copy (not on the Saves
+     * page): named after the Game Boy game picked in the game's controls (GameBoyFiles.saveFileFor, 2026-12-12), and the
+     * old N64-named copies (always: one that only the folder has, or that comes back from a device on 0.2.15, comes in and moves).
+     */
+    private fun syncNames(context: Context, saveName: String): List<String> {
+        val gb = com.joeysretro.joey64.controls.GameBoyFiles
+        // The old N64-named copies always: one that arrives after this device's move (another device on 0.2.15, a restored
+        // backup) comes in and moves at the start (GameBoyFiles.saveCopy); a missing one costs a lookup.
+        val legacy = (1..4).map { gb.saveFileName(saveName, it) }
+        val now = try {
+            gb.copyNames(com.joeysretro.joey64.controls.ControlsStore(context).forGame(saveName).players, gb.keptTags(context)).filterNotNull()
+        } catch (e: Exception) { emptyList() }
+        return (names(saveName) + legacy + now).distinct()
+    }
+
+    /**
+     * A Transfer Pak copy moved to its Game Boy name (GameBoyFiles.saveCopy): the picked folder's copy under the old name
+     * goes too, or a later pull would bring the old progress back under it.
+     */
+    @Synchronized
+    fun retire(context: Context, name: String) {
+        forgetFile(context, name)
+        val folder = DataFolders.current(context)
+        if (folder.isInternal) return
+        retireIn(folder.space, name)
+    }
+    /** [retire]'s data-folder side (unit tests). */
+    internal fun retireIn(space: FileSpace, name: String) {
+        try { space.delete(savePath(name)); JLog.i(TAG, "$name: moved, the data folder's copy removed") }
+        catch (e: Exception) { JLog.e(TAG, "$name: can't remove the data folder's old copy: $e") }
+    }
     /** The save RAM keeps its old key (the save name). */
     private fun key(name: String) = if (name.endsWith(".srm")) name.removeSuffix(".srm") else name
 
@@ -76,7 +109,22 @@ object SrmSync {
         val folder = DataFolders.current(context)
         if (folder.isInternal || saveName.isEmpty()) return
         val st = stamps(context)
-        for (n in syncNames(saveName)) pullFile(folder.space, workDir(context), n, st)
+        // A replace in the folder cut off by a kill (FileCopy.swapIn) left the old copy aside: back under its name first.
+        // The whole sweep once a process per folder (the two listings cost about 95 ms a start through the Duo's
+        // provider, 2026-12-12, compat/dtime2.sh), and only marked done when the folder could be read and both listings
+        // ran; a cut-off replace that turns up later (this process's own failed rename, another device sharing the
+        // folder) is put back name by name in pullFile, where the game's copy isn't found.
+        val tree = DataFolders.treeUri(context)
+        if (swapsSettledIn != tree) {
+            var ok = folder.space !is TreeSpace || (folder.space as TreeSpace).readable()
+            for (dir in listOf(listOf(DataKind.Saves.dir), listOf(DataKind.Saves.dir, com.joeysretro.joey64.controls.GameBoyFiles.COPY_DIR)))
+                try { FileCopy.settleSwaps(folder.space, dir).let { if (it > 0) JLog.i(TAG, "${dir.joinToString("/")}: $it copies a cut-off replace set aside put back") } }
+                catch (e: Exception) { ok = false; JLog.w(TAG, "can't settle cut-off replaces in ${dir.joinToString("/")}: $e") }
+            if (ok) swapsSettledIn = tree
+        }
+        // The Transfer Pak's copy names first: the names below come from both devices' notes.
+        com.joeysretro.joey64.controls.GameBoyFiles.syncPorts(workDir(context), folder.space)
+        for (n in syncNames(context, saveName)) pullFile(folder.space, workDir(context), n, st)
     }
 
     /** Puts the game's working copies in the picked folder when they changed since the last time. */
@@ -85,7 +133,8 @@ object SrmSync {
         val folder = DataFolders.current(context)
         if (folder.isInternal || saveName.isEmpty()) return
         val st = stamps(context)
-        for (n in syncNames(saveName)) pushFile(folder.space, workDir(context), n, st)
+        com.joeysretro.joey64.controls.GameBoyFiles.syncPorts(workDir(context), folder.space)
+        for (n in syncNames(context, saveName)) pushFile(folder.space, workDir(context), n, st)
     }
 
     /** Every working copy that changed (before a backup or a move reads the picked folder). */
@@ -96,6 +145,10 @@ object SrmSync {
         val st = stamps(context)
         workDir(context).listFiles { x -> x.isFile && (x.name.endsWith(".srm") || x.name.endsWith(".disk_save") || x.name.endsWith(".gb.sav")) }
             ?.forEach { pushFile(folder.space, workDir(context), it.name, st) }
+        // The Transfer Pak's Game Boy copies, in their own folder.
+        val gb = com.joeysretro.joey64.controls.GameBoyFiles.COPY_DIR
+        com.joeysretro.joey64.controls.GameBoyFiles.syncPorts(workDir(context), folder.space)
+        File(workDir(context), gb).listFiles { x -> x.isFile && x.name.endsWith(".srm") }?.forEach { pushFile(folder.space, workDir(context), "$gb/${it.name}", st) }
     }
 
     /** [name]'s working copy went (the Saves page restored or deleted it): nothing about it is in step any more. */
@@ -106,11 +159,14 @@ object SrmSync {
     }
 
     /** The folder changed: nothing is in step with the new one yet. */
-    fun forget(context: Context) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit() }
+    fun forget(context: Context) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit(); swapsSettledIn = null }
+
+    /** The folder whose cut-off replaces this process has put back ([pull]); null: none yet. */
+    @Volatile private var swapsSettledIn: String? = null
 
     /** Whether the folder's copy of [name] has exactly [f]'s bytes. */
     private fun sameBytes(space: FileSpace, name: String, f: File): Boolean {
-        val theirs = space.openRead(listOf(DataKind.Saves.dir, name)) ?: return false
+        val theirs = space.openRead(savePath(name)) ?: return false
         return theirs.use { a -> f.inputStream().use { b ->
             val x = ByteArray(1 shl 16); val y = ByteArray(1 shl 16)
             var same = true
@@ -132,12 +188,12 @@ object SrmSync {
 
     /** The folder's copy of [name] as its listing gives it (size, time), or null when it has none or no time. */
     private fun folderStamp(space: FileSpace, name: String): Pair<Long, Long>? =
-        space.list(listOf(DataKind.Saves.dir)).firstOrNull { it.name == name && !it.isDir }?.takeIf { it.modified > 0 }?.let { it.size to it.modified }
+        space.list(savePath(name).dropLast(1)).firstOrNull { it.name == name.substringAfterLast('/') && !it.isDir }?.takeIf { it.modified > 0 }?.let { it.size to it.modified }
 
     /** Remembers the folder's copy as it is now in step with the working copy, so an unchanged one isn't pulled again. */
-    private fun noteFolder(space: FileSpace, name: String, st: Stamps, inStep: File? = null) {
+    private fun noteFolder(space: FileSpace, name: String, st: Stamps, inStep: File? = null, known: Pair<Long, Long>? = null) {
         val k = key(name)
-        val fs = folderStamp(space, name)
+        val fs = known ?: folderStamp(space, name)
         st.put("$k|size", fs?.first ?: -1L); st.put("$k|mod", fs?.second ?: -1L)
         // The bytes in step, for saves up to 2 MB (a 64DD disk save goes by size and time alone): a folder copy whose
         // time changed but whose bytes didn't (a sync app writing it again) isn't taken for another device's save.
@@ -161,7 +217,7 @@ object SrmSync {
         // trust them as before.
         val was = st.text("$k|sha") ?: return false
         if (fs.first > HASHED_MAX) return true
-        val now = space.openRead(listOf(DataKind.Saves.dir, name))?.use { sha(it.readBytes()) } ?: return false
+        val now = space.openRead(savePath(name))?.use { sha(it.readBytes()) } ?: return false
         return now != was
     }
 
@@ -170,6 +226,18 @@ object SrmSync {
      * step and the folder's copy as it was then (size and time): nothing to copy (a 64DD disk save is 64.9 MB, and this
      * runs at every start; code audit 2).
      */
+    /**
+     * The game's copy isn't in the folder: a replace cut off between its two renames (FileCopy.swapIn) may have left it as
+     * "<name>.joey64-old". That goes back under its name and is read. Null when there's none.
+     */
+    private fun oldPutBack(space: FileSpace, name: String): java.io.InputStream? {
+        val path = savePath(name)
+        val old = path.dropLast(1) + (path.last() + FileCopy.OLD_SUFFIX)
+        if (!space.exists(old) || !space.rename(old, path.last())) return null
+        JLog.i(TAG, "$name: a cut-off replace's old copy put back under its name")
+        return space.openRead(path)
+    }
+
     fun pullFile(space: FileSpace, work: File, name: String, st: Stamps) {
         val f = File(work, name)
         val rec = st.get(key(name))
@@ -187,22 +255,25 @@ object SrmSync {
                     JLog.i(TAG, "$name: in step with the data folder, not copied"); return
                 }
             }
-            val input = space.openRead(listOf(DataKind.Saves.dir, name))
+            val input = space.openRead(savePath(name)) ?: oldPutBack(space, name)
             if (input == null) {
                 // No copy, or the folder can't be read now: told apart in the log; pushFile never writes over a copy
                 // this device didn't pull (code audit 4, B-H1).
                 if (space is TreeSpace && !space.readable()) JLog.w(TAG, "$name: the data folder can't be read now; the game starts without its copy")
                 if (f.isFile) pushFile(space, work, name, st); return
             }
-            work.mkdirs()
+            f.parentFile?.mkdirs()
             val part = File(work, "$name.part")
             // Streamed: a disk save is a whole 64DD disk (up to 64 MB).
             val size = input.use { i -> part.outputStream().use { i.copyTo(it, 1 shl 16) } }
             if (!part.renameTo(f)) { f.delete(); if (!part.renameTo(f)) throw IOException("can't put $name in place") }
+            // The folder copy's own time, not the pull's: "which copy is newer" (the Transfer Pak copy's move) reads it.
+            val fs = folderStamp(space, name)
+            fs?.let { f.setLastModified(it.second) }
             st.put(key(name), f.lastModified())
             st.put("${key(name)}|held", -1L)
             st.putText("${key(name)}|heldIn", null)
-            noteFolder(space, name, st, f)
+            noteFolder(space, name, st, f, fs)
             JLog.i(TAG, "$name: pulled $size bytes from the data folder")
         } catch (e: Exception) {
             JLog.e(TAG, "$name: can't pull: $e")
@@ -256,7 +327,7 @@ object SrmSync {
             // device would otherwise pull over its own save. A disk save the core wrote to while it was read is a torn
             // copy: it's dropped, and the next push (30 s) takes it again (code audit 3, p1 L9).
             var torn = false
-            if (!f.inputStream().use { FileCopy.writeChecked(it, space, listOf(DataKind.Saves.dir, name)) {
+            if (!f.inputStream().use { FileCopy.writeChecked(it, space, savePath(name)) {
                     (f.lastModified() == at && f.length() == size).also { same -> if (!same) torn = true } } }) {
                 if (torn) { JLog.i(TAG, "$name: written while it was copied, pushed next time"); return }
                 throw IOException("can't write $name")

@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -340,7 +341,9 @@ private fun GameAchievementsContent(
     val d = data ?: return
     val g = d.game
     val set = sets.getOrNull(setIdx)?.takeIf { tabbed && !onLb }
-    val inSet = remember(d, set) { RaLists.inSet(d.list, set?.id) }
+    // Unknown emulator warning Off takes it off these pages too (Joey 2026-12-14, the approved rawarn mockup's row).
+    val warningShown = com.joeysretro.joey64.achievements.RaSettings.options(LocalContext.current).collectAsStateWithLifecycle().value?.popWarning ?: true
+    val inSet = remember(d, set, warningShown) { RaLists.inSet(d.list, set?.id).let { l -> if (warningShown) l else l.filterNot { it.isWarning } } }
     val shown = remember(inSet, filter, sort) { RaLists.achievements(inSet, filter, sort, live) }
     val now = System.currentTimeMillis()
     val listState = rememberLazyListState()
@@ -405,8 +408,11 @@ private fun AchievementRow(a: RaAchievement, now: Long, live: Boolean, modifier:
     val right: AnnotatedString? = when {
         a.isUnlocked -> {
             val hard = a.unlocked and 2 != 0
-            boldParts(words.get(R.string.ach_unlocked_when, RaLists.mode(words, a), RaLists.unlockDate(words, a, now)),
-                SpanStyle(color = if (hard) c.gold else c.textSecondary, fontWeight = FontWeight.Bold))
+            val mode = RaLists.mode(words, a)
+            val style = SpanStyle(color = if (hard) c.gold else c.textSecondary, fontWeight = FontWeight.Bold)
+            val date = RaLists.unlockDate(words, a, now)
+            if (date == null) AnnotatedString(mode, listOf(AnnotatedString.Range(style, 0, mode.length)))
+            else boldParts(words.get(R.string.ach_unlocked_when, mode, date), style)
         }
         tracked -> AnnotatedString(RaLists.progress(a))
         else -> null

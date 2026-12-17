@@ -14,40 +14,16 @@
       "bundled": "2026-11-02"
     },
     {
-      "name": "Mr Purple Turnip T19",
-      "file": "purple19/vulkan.purple.so",
-      "used_on": "Adreno 6xx Auto (8-bit storage on the 650 as a Vulkan 1.2 feature; T30 has none there), Android 11+",
-      "repo": "MrPurple666/purple-turnip",
-      "match": "T19",
-      "release": "turnip_mrpurple-T19-toasted",
-      "shown": "Mr Purple T19",
-      "tag": "vturnip_mrpurple-T19-toasted.adpkg",
-      "md5": "5f953080ba9ac858a99f3742c8302055",
-      "bundled": "2026-11-16"
-    },
-    {
-      "name": "TurnipZ (AlexSanz0902)",
-      "file": "turnipz/libvulkan_freedreno.so",
-      "used_on": "Adreno 6xx Auto first (Android 11+; 2026-11-21: Retroid Pocket 5 650 and RG 55G1 613 the fastest with the core's no-8/16-bit fallback)",
-      "repo": "AlexSanz0902/turnip-sd865-z",
-      "match": "",
-      "release": "TurnipZ 0.4.0",
-      "shown": "TurnipZ 0.4.0",
-      "tag": "v0.4.0",
-      "md5": "d2e09cd1b8b5a7e58e0d1239aec12679",
-      "bundled": "2026-11-21"
-    },
-    {
-      "name": "ARMSX2 Turnip (bmdhacks), our build",
-      "file": "armsx2/libvulkan_freedreno.so",
+      "name": "Joey64 Turnip: our build of bmdhacks' ARMSX2 Turnip",
+      "file": "joey64/libvulkan_freedreno.so",
       "used_on": "Auto first on Adreno 740, 722 and 650-690; step-down elsewhere",
       "repo": "bmdhacks/armsx2-turnip",
       "match": "",
-      "release": "ours007: built by us from armsx2-turnip e7de771b6a (their axfl3-007: Mesa of 12-03 with the Adreno 6xx GPU-hang fix, Adreno 812-850 recognised, their PGO profile) with NDK r29; replaced ours004 (90852cba6f0) 2026-12-08 for 0.2.14",
-      "shown": "ARMSX2 Turnip 007 (Joey64 build)",
-      "tag": "e7de771b6a",
-      "md5": "6b8c1e988c19b957f14412be19d8dae3",
-      "bundled": "2026-12-08"
+      "release": "ours009: ours007 (armsx2-turnip e7de771b6a, their axfl3-007) plus our VK_EXT_external_memory_host on KGSL (host pointers imported with KGSL_USER_MEM_TYPE_ADDR, cached IO-coherent memory only; patch c8e90d24237, joey64-notes turnip/patches.md), NDK r29; replaced ours007 (6b8c1e98) 2026-12-11: parallel-RDP imports RDRAM instead of copying it, 1x +4-13% on the 613/650/722/740, pictures identical",
+      "shown": "Joey64 Turnip 009",
+      "tag": "e7de771b6a+c8e90d24237",
+      "md5": "8320c584a786acaf54b61a3e0b5f2ff6",
+      "bundled": "2026-12-11"
     },
     {
       "name": "malisx2 (bmdhacks)",

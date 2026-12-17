@@ -33,6 +33,49 @@ class SrmSyncTest {
     // Big enough to need streaming in pieces; a real disk save is 64.9 MB.
     private val disk = Random(7).nextBytes(5 * 1024 * 1024 + 123)
 
+    @Test fun aRetiredOldNameIsGoneFromTheFolderAndNeverPulledBack() {
+        val picked = tmp.newFolder("picked"); val work = tmp.newFolder("work")
+        File(picked, "saves").mkdirs()
+        File(picked, "saves/PokemonStadium.gb.sav").writeText("OLD PROGRESS")
+        SrmSync.retireIn(DirSpace(picked), "PokemonStadium.gb.sav")
+        assertFalse(File(picked, "saves/PokemonStadium.gb.sav").exists())
+        SrmSync.pullFile(DirSpace(picked), work, "PokemonStadium.gb.sav", MapStamps())
+        assertFalse(File(work, "PokemonStadium.gb.sav").exists())
+    }
+
+    @Test fun aCutOffReplacesOldCopyIsPutBackAndPulled() {
+        val picked = tmp.newFolder("picked"); val work = tmp.newFolder("work")
+        File(picked, "saves/transferpak").mkdirs()
+        File(picked, "saves/transferpak/Pokemon Blue.srm.joey64-old").writeText("BLUE")
+        SrmSync.pullFile(DirSpace(picked), work, "transferpak/Pokemon Blue.srm", MapStamps())
+        assertEquals("BLUE", File(work, "transferpak/Pokemon Blue.srm").readText())
+        assertEquals("BLUE", File(picked, "saves/transferpak/Pokemon Blue.srm").readText())
+        assertFalse(File(picked, "saves/transferpak/Pokemon Blue.srm.joey64-old").exists())
+    }
+
+    @Test fun aPulledCopyKeepsTheFolderCopysTime() {
+        val picked = tmp.newFolder("picked"); val work = tmp.newFolder("work")
+        File(picked, "saves").mkdirs()
+        val f = File(picked, "saves/Pokemon Red.srm").apply { writeText("RED") }
+        val at = 1_700_000_000_000L
+        f.setLastModified(at)
+        SrmSync.pullFile(DirSpace(picked), work, "Pokemon Red.srm", MapStamps())
+        assertEquals(at, File(work, "Pokemon Red.srm").lastModified())
+    }
+
+    @Test fun aTransferPakCopyGoesOutAndComesBackInItsFolder() {
+        val picked = tmp.newFolder("picked"); val work = tmp.newFolder("work")
+        val n = "transferpak/Pokemon Blue.srm"
+        File(work, "transferpak").mkdirs(); File(work, n).writeText("BLUE")
+        val st = MapStamps()
+        SrmSync.pushFile(DirSpace(picked), work, n, st)
+        assertEquals("BLUE", File(picked, "saves/$n").readText())
+        File(work, n).delete()
+        val work2 = tmp.newFolder("work2")
+        SrmSync.pullFile(DirSpace(picked), work2, n, MapStamps())
+        assertEquals("BLUE", File(work2, n).readText())
+    }
+
     @Test fun namesCoverSaveRamAndDiskSaves() {
         assertEquals(listOf("A.srm", "A.ndd.disk_save", "A.d64.disk_save"), SrmSync.names("A"))
     }

@@ -39,12 +39,20 @@ enum class EmuKey(val key: String, val default: String) {
      * scanline. Auto is the core's own; 1500 fixes audio drifting from video in some PAL cutscenes (Perfect Dark,
      * Smash, Rayman 2, DK64 PAL). Changes the game's timing, so Hardcore plays use Auto.
      */
-    ViRefresh("vi_refresh", "auto");
+    ViRefresh("vi_refresh", "auto"),
+    /**
+     * Save type (approved savetype mockup 2026-12-11): the save chip the core gives the game, for one game only.
+     * Automatic is the core's own pick ([SaveTypes]); a pick is the core's N64_SAVE_TYPE. Allowed in Hardcore. The save
+     * file holds every chip's part, so switching never loses a save.
+     */
+    SaveType("save_type", "auto");
 
     companion object {
         fun of(key: String) = entries.firstOrNull { it.key == key }
         /** Set for one game only: All games shows it greyed. */
-        val GAME_ONLY = setOf(ExpansionPak)
+        val GAME_ONLY = setOf(ExpansionPak, SaveType)
+        /** The same for every game: a game's file never holds it (an older one's is dropped when read). */
+        val ALL_ONLY = setOf(Thermal)
         /** Every row is read when the game starts. */
         val AT_START = entries.toSet()
     }
@@ -85,6 +93,13 @@ object EmuChoices {
         EmuChoice("auto", R.string.emu_choice_auto, R.string.emu_choice_vi_auto_detail),
         EmuChoice("1500", R.string.emu_choice_vi_1500, R.string.emu_choice_vi_1500_detail),
         EmuChoice("2200", R.string.emu_choice_vi_2200, R.string.emu_choice_vi_2200_detail))
+    /** Automatic's line is the game's own ([SaveTypes]); the tab puts it in place of the detail. */
+    val saveType = listOf(
+        EmuChoice("auto", R.string.emu_choice_save_auto),
+        EmuChoice(SaveTypes.EEPROM_4K, R.string.emu_choice_save_eeprom4k, R.string.emu_choice_save_eeprom4k_detail),
+        EmuChoice(SaveTypes.EEPROM_16K, R.string.emu_choice_save_eeprom16k, R.string.emu_choice_save_eeprom16k_detail),
+        EmuChoice(SaveTypes.SRAM, R.string.emu_choice_save_sram, R.string.emu_choice_save_sram_detail),
+        EmuChoice(SaveTypes.FLASH, R.string.emu_choice_save_flash, R.string.emu_choice_save_flash_detail))
 
     fun of(k: EmuKey): List<EmuChoice> = when (k) {
         EmuKey.Overclock -> overclock
@@ -94,9 +109,14 @@ object EmuChoices {
         EmuKey.RunAhead -> runAhead
         EmuKey.FrameSkip -> frameSkip
         EmuKey.ViRefresh -> viRefresh
+        EmuKey.SaveType -> saveType
     }
 
     fun label(words: Words, k: EmuKey, value: String): String = of(k).firstOrNull { it.value == value }?.label(words) ?: value
+
+    /** A save type's name, "none" (a game with no save chip) included. */
+    fun saveTypeLabel(words: Words, value: String): String =
+        if (value == SaveTypes.NONE) words.get(R.string.emu_choice_save_none) else label(words, EmuKey.SaveType, value)
 }
 
 /** Emulation settings with every key filled in: All games over the defaults, then a game's own keys. */
@@ -107,7 +127,7 @@ data class EmuSettings(val values: Map<EmuKey, String>) {
         val DEFAULTS = EmuSettings(emptyMap())
 
         fun resolve(all: Map<EmuKey, String>, game: Map<EmuKey, String>?): EmuSettings =
-            EmuSettings(all.filterKeys { it !in EmuKey.GAME_ONLY } + (game ?: emptyMap()))
+            EmuSettings(all.filterKeys { it !in EmuKey.GAME_ONLY } + (game ?: emptyMap()).filterKeys { it !in EmuKey.ALL_ONLY })
 
         fun toJson(m: Map<EmuKey, String>) = JSONObject().apply { put("version", 1); for ((k, v) in m) put(k.key, v) }
         fun fromJson(o: JSONObject): Map<EmuKey, String> = o.keys().asSequence().mapNotNull { k ->
@@ -125,6 +145,32 @@ data class EmuSettings(val values: Map<EmuKey, String>) {
 object ExpansionPak {
     val NEEDED_BY = setOf("NDO", "NZS", "NPD")
     fun needed(gameCode: String?): Boolean = gameCode != null && gameCode.length >= 3 && gameCode.take(3) in NEEDED_BY
+}
+
+/**
+ * The Expansion Pak and save states (settings audit 2026-12-10, E1). A state holds all 8 MB of RDRAM, but the console's
+ * memory size is set when the game starts (the core's dram_size; reads past it miss) and the game sizes its own memory at
+ * boot, so a state from an 8 MB play loaded into a 4 MB one breaks. So: turning the pak on mid-play keeps the spot and
+ * takes effect at the next fresh start; turning it off asks to restart fresh (Later keeps 8 MB for this play and any
+ * Continue from its states, until a fresh start). The marker `files/pakplay/<save name>` says the game's last play,
+ * and so its states, had 8 MB; a fresh 4 MB play removes it. One marker per game: a slot state from an older 8 MB play
+ * started after a fresh 4 MB one still loads into 4 MB (as before).
+ */
+object PakPlay {
+    /** This start keeps the pak's 8 MB though the game's setting is Off: it starts from a state of an 8 MB play. */
+    fun keepEight(setOff: Boolean, fromState: Boolean, statesEight: Boolean): Boolean = setOff && fromState && statesEight
+
+    /** The marker after this play starts: true = write it (an 8 MB play), false = remove it (a fresh 4 MB play), null = leave it. */
+    fun markAfter(eight: Boolean, fromState: Boolean): Boolean? = when {
+        eight -> true
+        !fromState -> false
+        else -> null
+    }
+
+    /** A change of the row in game that asks to restart (fresh): only turning it off, never for a game that needs it. */
+    fun asksRestart(atStart: String, now: String, needed: Boolean): Boolean = !needed && atStart != now && now == "off"
+
+    fun marker(context: Context, saveName: String): File = File(File(context.filesDir, "pakplay"), saveName)
 }
 
 /**
@@ -165,7 +211,7 @@ data class EmuApply(val coreOptions: Map<String, String>, val env: Map<String, S
          * keeps the host's per-game smoother timing off. Auto sets nothing. CPU core: Auto sets nothing (the
          * host picks: kInterpreterGames). Expansion Pak Off: never for a game that needs it ([needsPak]).
          */
-        fun of(e: EmuSettings, needsPak: Boolean, hardcore: Boolean = false): EmuApply {
+        fun of(e: EmuSettings, needsPak: Boolean, hardcore: Boolean = false, room: Boolean = false): EmuApply {
             val opts = LinkedHashMap<String, String>()
             when (if (hardcore && hardcoreDrops(e)) "normal" else e[EmuKey.Overclock]) {
                 "normal" -> opts["mupen64plus-CountPerOp"] = "0"
@@ -176,9 +222,14 @@ data class EmuApply(val coreOptions: Map<String, String>, val env: Map<String, S
                 "recompiler" -> opts["mupen64plus-cpucore"] = "dynamic_recompiler"
                 "interpreter" -> opts["mupen64plus-cpucore"] = "cached_interpreter"
             }
-            e[EmuKey.ViRefresh].toIntOrNull()?.takeIf { !hardcore }?.let { opts["mupen64plus-virefresh"] = "$it" }
+            // VI refresh: not in Hardcore, nor in a netplay room (settings audit 2026-12-10: the core's netplay syncs count per op,
+            // the Expansion Pak and the CPU core from player 1, not VI timing, so one player's own value ran other timing).
+            e[EmuKey.ViRefresh].toIntOrNull()?.takeIf { !hardcore && !room }?.let { opts["mupen64plus-virefresh"] = "$it" }
             if (e[EmuKey.ExpansionPak] == "off" && !needsPak) opts["mupen64plus-ForceDisableExtraMem"] = "True"
             val env = LinkedHashMap<String, String>()
+            // Save type: allowed in Hardcore (it changes no game rules, approved savetype mockup); not in a netplay room, where
+            // each player's own pick would give the cartridges different save chips (release audit 0.2.16: the room's players desync).
+            SaveTypes.coreType(e[EmuKey.SaveType])?.takeIf { !room }?.let { env["N64_SAVE_TYPE"] = "$it" }
             if (e[EmuKey.Thermal] == "on") env["N64_THERMAL_GOV"] = "1"
             // Run-ahead: allowed in Hardcore (2026-11-17); the host turns it off in a netplay room.
             e[EmuKey.RunAhead].toIntOrNull()?.takeIf { it in 1..4 }?.let { env["N64_RUNAHEAD"] = "$it" }
@@ -210,11 +261,24 @@ class EmuStore(private val dir: File, private val videoDir: File?) {
 
     fun all(): Map<EmuKey, String> = (read(allFile) ?: emptyMap()).filterKeys { it !in EmuKey.GAME_ONLY }
     fun saveAll(m: Map<EmuKey, String>) = write(allFile, m.filterKeys { it !in EmuKey.GAME_ONLY })
-    fun game(saveName: String): Map<EmuKey, String>? = read(gameFile(saveName))
-    fun saveGame(saveName: String, m: Map<EmuKey, String>) { if (m.isEmpty()) removeGame(saveName) else write(gameFile(saveName), m) }
+    /** A game's own keys. A key that is the same for every game (Thermal fallback, moved into game files from an older
+     *  Video file until 2026-12-14) is taken out of the file here: it applied but couldn't be seen or reset on the game. */
+    fun game(saveName: String): Map<EmuKey, String>? {
+        val f = gameFile(saveName)
+        val m = read(f) ?: return null
+        if (m.keys.none { it in EmuKey.ALL_ONLY }) return m
+        val kept = m.filterKeys { it !in EmuKey.ALL_ONLY }
+        JLog.i(TAG, "dropped a game's own Thermal fallback (same for every game): ${f.name}")
+        saveGame(saveName, kept)
+        return kept.takeIf { it.isNotEmpty() }
+    }
+    fun saveGame(saveName: String, m: Map<EmuKey, String>) {
+        val kept = m.filterKeys { it !in EmuKey.ALL_ONLY }
+        if (kept.isEmpty()) removeGame(saveName) else write(gameFile(saveName), kept)
+    }
     fun removeGame(saveName: String) { gameFile(saveName).delete() }
     fun gamesWithOwn(): List<String> = games.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-        ?.map { it.name.removeSuffix(".json") }?.sorted() ?: emptyList()
+        ?.map { it.name.removeSuffix(".json") }?.filter { game(it) != null }?.sorted() ?: emptyList()
     fun forGame(saveName: String?): EmuSettings = EmuSettings.resolve(all(), saveName?.takeIf { it.isNotEmpty() }?.let { game(it) })
 
     private fun gameFile(saveName: String) = File(games, ControlsStore.safe(saveName) + ".json")
@@ -226,7 +290,8 @@ class EmuStore(private val dir: File, private val videoDir: File?) {
             try {
                 val o = JSONObject(from.readText())
                 val v = o.optString("thermal").takeIf { it.isNotEmpty() } ?: return
-                write(to, (read(to) ?: emptyMap()) + (EmuKey.Thermal to v))
+                // All games' moves over; a game's own is dropped (Thermal fallback is the same for every game).
+                if (to == allFile) write(to, (read(to) ?: emptyMap()) + (EmuKey.Thermal to v))
                 o.remove("thermal")
                 // A game's Video file that held only Thermal fallback goes, so Video's "for" list doesn't name it.
                 if (o.keys().asSequence().none { it != "version" } && from.parentFile?.name == "games") from.delete()

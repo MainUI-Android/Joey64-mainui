@@ -76,7 +76,7 @@ object SettingsSearch {
 
             v(R.string.video_section_picture, R.string.video_row_resolution, VideoKey.Resolution),
             v(R.string.video_section_picture, R.string.video_row_aspect, VideoKey.Aspect),
-            row(SettingsTab.Video, R.string.video_section_picture, R.string.video_row_crop, listOf(t(R.string.common_off), t(R.string.settings_search_choice_thin), t(R.string.settings_search_choice_normal), t(R.string.settings_search_choice_wide), t(R.string.settings_search_choice_widest), t(R.string.crop_exact)), perGame = true),
+            row(SettingsTab.Video, R.string.video_section_picture, R.string.video_row_crop, listOf(t(R.string.common_off), t(R.string.settings_search_choice_thin), t(R.string.settings_search_choice_normal), t(R.string.settings_search_choice_wide), t(R.string.settings_search_choice_widest), t(R.string.crop_exact), t(R.string.crop_how_zoom)), perGame = true),
             row(SettingsTab.Video, R.string.video_section_picture, R.string.video_row_widescreen, perGame = true),
             row(SettingsTab.Video, R.string.video_section_picture, R.string.video_row_60fps, perGame = true, also = listOf(t(R.string.video_row_50fps))),
             v(R.string.video_section_picture, R.string.video_row_integer, VideoKey.Integer),
@@ -99,6 +99,7 @@ object SettingsSearch {
                 perGame = true, video = { it.lookLabel(words) }),
 
             e(R.string.emulation_section_console, R.string.emulation_row_expansion_pak, EmuKey.ExpansionPak),
+            e(R.string.emulation_section_console, R.string.emulation_row_save_type, EmuKey.SaveType),
             r(SettingsTab.Emulation, R.string.emulation_section_speed, R.string.emulation_row_ff_speed),
             r(SettingsTab.Emulation, R.string.emulation_section_speed, R.string.emulation_row_slow_speed),
             e(R.string.emulation_section_speed, R.string.emulation_row_thermal, EmuKey.Thermal, perGame = false),
@@ -106,6 +107,7 @@ object SettingsSearch {
             e(R.string.emulation_section_advanced, R.string.emulation_row_frame_skip, EmuKey.FrameSkip),
             e(R.string.emulation_section_advanced, R.string.emulation_row_overclock, EmuKey.Overclock),
             e(R.string.emulation_section_advanced, R.string.emulation_row_cpu_core, EmuKey.CpuCore),
+            e(R.string.emulation_section_advanced, R.string.emulation_row_vi_refresh, EmuKey.ViRefresh),
 
             row(SettingsTab.Audio, R.string.audio_section_sound, R.string.audio_row_volume, perGame = true, audio = { "${it.volume}%" }),
             a(R.string.audio_section_sound, R.string.audio_row_mute, AudioKey.Mute),
@@ -115,7 +117,7 @@ object SettingsSearch {
             a(R.string.audio_section_advanced, R.string.audio_row_latency, AudioKey.Latency),
 
             r(SettingsTab.OnScreen, R.string.onscreen_section_stats, R.string.onscreen_row_stats, com.joeysretro.joey64.onscreen.StatsMode.entries.map { t(it.label) }),
-            r(SettingsTab.OnScreen, R.string.onscreen_section_stats, R.string.onscreen_row_layout, com.joeysretro.joey64.onscreen.StatsLayout.entries.map { t(it.label) }),
+            r(SettingsTab.OnScreen, R.string.onscreen_section_stats, R.string.onscreen_row_background, com.joeysretro.joey64.onscreen.StatsBackground.entries.map { t(it.label) }),
             r(SettingsTab.OnScreen, R.string.onscreen_section_stats, R.string.onscreen_row_graph, com.joeysretro.joey64.onscreen.StatsGraph.entries.map { t(it.label) }),
             r(SettingsTab.OnScreen, R.string.onscreen_section_stats, R.string.onscreen_row_position, com.joeysretro.joey64.onscreen.StatsCorner.entries.map { t(it.label) }),
             r(SettingsTab.OnScreen, R.string.onscreen_section_stats, R.string.onscreen_row_size, com.joeysretro.joey64.onscreen.StatsSize.entries.map { t(it.label) }),
@@ -136,6 +138,8 @@ object SettingsSearch {
             r(SettingsTab.Saves, R.string.saves_section_quit, R.string.saves_row_auto_state, onOff),
             r(SettingsTab.Saves, R.string.saves_section_quit, R.string.saves_row_continue, com.joeysretro.joey64.saves.ContinueOnPlay.entries.map { t(it.label) }),
             r(SettingsTab.Saves, R.string.saves_section_quit, R.string.saves_row_keep),
+            r(SettingsTab.Saves, R.string.saves_section_states, R.string.saves_row_increment, onOff),
+            r(SettingsTab.Saves, R.string.saves_section_states, R.string.saves_row_increment_keep),
             r(SettingsTab.Saves, R.string.saves_section_backups, R.string.saves_row_back_up_saves, com.joeysretro.joey64.saves.BackupWhen.entries.map { t(it.label) }),
             r(SettingsTab.Saves, R.string.saves_section_data, R.string.saves_row_back_up_joey64),
             r(SettingsTab.Saves, R.string.saves_section_data, R.string.saves_row_restore),
@@ -174,6 +178,7 @@ object SettingsSearch {
             r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_challenge, onOff),
             r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_leaderboards, onOff),
             r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_start_summary, onOff),
+            r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_warning, onOff),
             r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_popup_place),
             r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_badge_place),
             r(SettingsTab.RetroAchievements, R.string.ra_section_popups, R.string.ra_row_stay),

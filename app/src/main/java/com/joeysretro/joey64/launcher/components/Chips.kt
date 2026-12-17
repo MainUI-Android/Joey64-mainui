@@ -54,12 +54,17 @@ fun PageChip(text: String, @DrawableRes icon: Int?, modifier: Modifier = Modifie
     }
 }
 
+/** Whether the tab [TabRow] is drawing has focus: a focused tab is blue, as a focused chip or button is. */
+val LocalTabFocused = androidx.compose.runtime.compositionLocalOf { false }
+
 /** A tab of Controls' Player 1-4 row ([TabRow] makes it a focus stop). */
 @Composable
 fun TabChip(text: String, on: Boolean, modifier: Modifier = Modifier) {
     val c = JoeyTheme.colors
-    Text(text, style = JoeyTheme.type.tab, color = if (on) c.text else c.textDim, maxLines = 1, softWrap = false,
-        modifier = modifier.then(if (on) Modifier.background(c.chip, RoundedCornerShape(7.dp)) else Modifier)
+    val focused = LocalTabFocused.current
+    Text(text, style = JoeyTheme.type.tab, color = if (focused) c.onButtonPrimary else if (on) c.text else c.textDim, maxLines = 1, softWrap = false,
+        modifier = modifier.then(if (focused) Modifier.background(c.buttonPrimary, RoundedCornerShape(7.dp))
+            else if (on) Modifier.background(c.chip, RoundedCornerShape(7.dp)) else Modifier)
             .padding(horizontal = 13.dp, vertical = 6.dp))
 }
 
@@ -75,6 +80,7 @@ fun TabChip(text: String, on: Boolean, modifier: Modifier = Modifier) {
 fun TabRow(
     count: Int, on: Int, modifier: Modifier = Modifier, onFocused: ((Boolean) -> Unit)? = null,
     entry: androidx.compose.ui.focus.FocusRequester? = null, up: androidx.compose.ui.focus.FocusRequester? = null, onPick: (Int) -> Unit,
+    down: androidx.compose.ui.focus.FocusRequester? = null,
     tab: @Composable (i: Int, m: Modifier) -> Unit,
 ) {
     val req = androidx.compose.runtime.remember(count) { List(count) { androidx.compose.ui.focus.FocusRequester() } }
@@ -82,6 +88,8 @@ fun TabRow(
     // L1 / R1 while a tab has focus: the outline follows to the tab in use (it stayed on the old one, 2026-11-10).
     val rowFocused = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(on) { if (rowFocused.value) req.getOrNull(on)?.requestFocus() }
+    // A tab scrolled in keeps room for its outline (the row's scroll comes in [modifier]).
+    OutlineRoom {
     Row(
         modifier = modifier
             .onFocusChanged { rowFocused.value = it.hasFocus; onFocused?.invoke(it.hasFocus) }
@@ -95,10 +103,15 @@ fun TabRow(
         for (i in 0 until count) {
             val (source, focused) = rememberFocusState()
             // TalkBack (code audit 3, M33): a tab, and whether it's the one in use.
+            // [down]: the row under the tabs, when Compose's own search goes past it (Controls' chips, 2026-12-14).
+            androidx.compose.runtime.CompositionLocalProvider(LocalTabFocused provides focused) {
             tab(i, Modifier.focusRequester(req[i]).then(if (i == on && entry != null) Modifier.focusRequester(entry) else Modifier)
-                .then(if (up != null) Modifier.focusProperties { this.up = up } else Modifier).coverSelection(focused, corner = 7.dp).pressable(source) { onPick(i) }
+                .then(if (up != null || down != null) Modifier.focusProperties { if (up != null) this.up = up; if (down != null) this.down = down } else Modifier)
+                .coverSelection(focused, corner = 7.dp).pressable(source) { onPick(i) }
                 .semantics { role = Role.Tab; selected = i == on })
+            }
         }
+    }
     }
 }
 

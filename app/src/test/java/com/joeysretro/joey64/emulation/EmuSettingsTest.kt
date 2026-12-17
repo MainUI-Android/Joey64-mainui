@@ -117,8 +117,8 @@ class EmuSettingsTest {
         File(video, "games/Tooie.json").writeText("""{"version":1,"thermal":"on","aspect":"16:9"}""")
         val s = EmuStore(File(tmp.root, "emulation"), video)
         assertEquals("on", s.all()[EmuKey.Thermal])
-        assertEquals("off", s.game("Banjo")!![EmuKey.Thermal])
-        assertEquals("on", s.game("Tooie")!![EmuKey.Thermal])
+        // A game's own isn't kept: Thermal fallback is the same for every game.
+        assertNull(s.game("Banjo")); assertNull(s.game("Tooie"))
         // Gone from Video; a game's file that held only it goes too, the rest stay.
         val all = JSONObject(File(video, "all.json").readText())
         assertFalse(all.has("thermal")); assertEquals("2", all.getString("resolution"))
@@ -127,6 +127,22 @@ class EmuSettingsTest {
         // Opening it again changes nothing.
         EmuStore(File(tmp.root, "emulation"), video)
         assertEquals("on", s.all()[EmuKey.Thermal])
+    }
+
+    @Test fun aGamesOwnThermalIsDropped() {
+        val dir = File(tmp.root, "emulation").apply { File(this, "games").mkdirs() }
+        File(dir, "games/Banjo.json").writeText("""{"version":1,"thermal":"on"}""")
+        File(dir, "games/Tooie.json").writeText("""{"version":1,"thermal":"on","overclock":"2x"}""")
+        val s = EmuStore(dir, null)
+        s.saveAll(mapOf(EmuKey.Thermal to "off"))
+        assertEquals("off", s.forGame("Tooie")[EmuKey.Thermal])
+        assertEquals("2x", s.forGame("Tooie")[EmuKey.Overclock])
+        assertEquals(mapOf(EmuKey.Overclock to "2x"), s.game("Tooie"))
+        assertEquals(listOf("Tooie"), s.gamesWithOwn())
+        assertFalse(File(dir, "games/Banjo.json").exists())
+        assertEquals("off", EmuSettings.resolve(emptyMap(), mapOf(EmuKey.Thermal to "on"))[EmuKey.Thermal])
+        s.saveGame("Kirby", mapOf(EmuKey.Thermal to "on"))
+        assertNull(s.game("Kirby"))
     }
 
     @Test fun autoPicks() {
@@ -157,5 +173,40 @@ class EmuSettingsTest {
         assertNull(apply(EmuKey.ViRefresh to "auto").coreOptions["mupen64plus-virefresh"])
         assertEquals("1500", apply(EmuKey.ViRefresh to "1500").coreOptions["mupen64plus-virefresh"])
         assertNull(EmuApply.of(EmuSettings(mapOf(EmuKey.ViRefresh to "1500")), false, hardcore = true).coreOptions["mupen64plus-virefresh"])
+        // Settings audit 2026-12-10: not in a netplay room either (the core's netplay doesn't sync it).
+        assertNull(EmuApply.of(EmuSettings(mapOf(EmuKey.ViRefresh to "1500")), false, room = true).coreOptions["mupen64plus-virefresh"])
+    }
+
+    @Test fun saveTypeNotInARoom() {
+        val e = EmuSettings(mapOf(EmuKey.SaveType to SaveTypes.SRAM))
+        assertEquals("2", EmuApply.of(e, false).env["N64_SAVE_TYPE"])
+        assertEquals("2", EmuApply.of(e, false, hardcore = true).env["N64_SAVE_TYPE"])
+        assertNull(EmuApply.of(e, false, room = true).env["N64_SAVE_TYPE"])
+    }
+
+    // The Expansion Pak and states (settings audit 2026-12-10, E1).
+    @Test fun pakTurnedOnKeepsTheSpotOffAsks() {
+        assertFalse(PakPlay.asksRestart("off", "on", needed = false)) // on: next fresh start, no card
+        assertTrue(PakPlay.asksRestart("on", "off", needed = false))  // off: the fresh restart card
+        assertFalse(PakPlay.asksRestart("on", "off", needed = true))  // a game that needs it never asks
+        assertFalse(PakPlay.asksRestart("off", "off", needed = false))
+    }
+
+    @Test fun pakStateOfAnEightMbPlayKeepsEight() {
+        assertTrue(PakPlay.keepEight(setOff = true, fromState = true, statesEight = true))   // Later, then Continue
+        assertFalse(PakPlay.keepEight(setOff = true, fromState = false, statesEight = true)) // a fresh start: 4 MB
+        assertFalse(PakPlay.keepEight(setOff = true, fromState = true, statesEight = false))
+        assertFalse(PakPlay.keepEight(setOff = false, fromState = true, statesEight = true))  // on anyway
+        // The Off row with the keep: the core isn't told to drop the extra memory.
+        val keep = PakPlay.keepEight(true, true, true)
+        assertNull(EmuApply.of(EmuSettings(mapOf(EmuKey.ExpansionPak to "off")), keep).coreOptions["mupen64plus-ForceDisableExtraMem"])
+        assertEquals("True", EmuApply.of(EmuSettings(mapOf(EmuKey.ExpansionPak to "off")), false).coreOptions["mupen64plus-ForceDisableExtraMem"])
+    }
+
+    @Test fun pakMarkerFollowsThePlay() {
+        assertEquals(true, PakPlay.markAfter(eight = true, fromState = false))
+        assertEquals(true, PakPlay.markAfter(eight = true, fromState = true))
+        assertEquals(false, PakPlay.markAfter(eight = false, fromState = false)) // a fresh 4 MB play: its states are 4 MB
+        assertNull(PakPlay.markAfter(eight = false, fromState = true))
     }
 }

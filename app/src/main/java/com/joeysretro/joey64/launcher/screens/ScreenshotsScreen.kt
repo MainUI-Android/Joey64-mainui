@@ -145,6 +145,7 @@ fun ScreenshotsScreen(g: SavesGame, onHints: (List<Hint>) -> Unit,
         // Each picture's size in pixels, read with its tile: the description line shows it once it's in.
         val sizes = remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<Int, Int>>() }
         // Room round the tiles for the focused one's outline and grow (it was cut at the top and covered the date).
+        com.joeysretro.joey64.launcher.components.OutlineRoom {
         LazyVerticalGrid(GridCells.Adaptive(180.dp), Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -170,9 +171,10 @@ fun ScreenshotsScreen(g: SavesGame, onHints: (List<Hint>) -> Unit,
                         picture?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     }
                     Text(SlotDates.withTime(words, shot.takenAt, now), style = JoeyTheme.type.thumbLabel, color = c.textSecondary,
-                        modifier = Modifier.padding(top = 11.dp).clearAndSetSemantics { })
+                        modifier = Modifier.padding(top = JoeyTheme.spacing.coverNameGap).clearAndSetSemantics { })
                 }
             }
+        }
         }
         l.getOrNull(at)?.let { shot ->
             Spacer(Modifier.height(6.dp))

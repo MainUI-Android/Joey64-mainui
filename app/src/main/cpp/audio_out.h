@@ -34,6 +34,9 @@ public:
     // plus one frame, so the wait lands before the frame polls input rather than in the middle of it.
     // Also reopens the stream when the output device went away (see onError).
     void waitForRoom();
+    // The stall watchdog and the reopen of a lost stream (route change, error), at the start of waitForRoom. Each frame
+    // that skips waitForRoom (fast-forward, slow motion, rewind) calls it alone, so the sound comes back there too.
+    void keepAlive();
     // The panel's refresh period (0 = unknown), each frame before waitForRoom: smoothing is automatic on panels
     // faster than 60 Hz (see smooth_).
     void setPanelRefreshNs(uint64_t ns);
@@ -69,7 +72,7 @@ private:
     static void onError(AAudioStream*, void* user, aaudio_result_t error);
     bool openStream();
     void reopenIfLost();
-    void endStream();   // stops and closes stream_ (streamMutex_ held), see audio_out.cpp
+    void endStream(bool broken = false);   // stops and closes stream_ (streamMutex_ held), see audio_out.cpp
     std::mutex streamMutex_;  // stream_ lifetime vs setPaused (UI thread)
     std::atomic<bool> lost_{false};
     bool stalled_ = false;    // push gave up on a full ring; the emulation thread's own (push, open)
@@ -108,6 +111,11 @@ private:
     double stallTestS_ = 0;
     long long stallTestFrames_ = 0;
     static std::atomic<bool> stallTestDone_;
+    // N64_AUDIO_LOSE_TEST=<s> (dev): after <s> s of output the stream is marked lost while still started, once per process,
+    // so the reopen closes a started stream that has played (report 2418's path: paused, not stopped, before closing).
+    double loseTestS_ = 0;
+    long long loseTestFrames_ = 0;
+    static std::atomic<bool> loseTestDone_;
     AAudioStream* stream_ = nullptr;
     std::vector<float> ring_;
     size_t cap_ = 0; // in samples
@@ -170,9 +178,9 @@ private:
     float xfade_[kXfadeFrames * 2] = {};
     int xfadeN_ = 0, xfadeAt_ = 0;     // frames in xfade_, and how many of them are played (callback thread)
     int fadeIn_ = 0;                   // frames of fade-in left after an underrun (callback thread)
-    // N64_AUDIO_SHRINK=1: after 10 s (two stats windows) without an underrun, the grown target comes down 5 ms a window,
+    // N64_AUDIO_SHRINK (on unless =0, since 2026-12-08): after 10 s (two stats windows) without an underrun, the grown target comes down 5 ms a window,
     // to where it started, so one bad scene doesn't keep its extra latency for the whole play.
-    bool shrinkOn_ = false;
+    bool shrinkOn_ = true;
     int growOnceMs_ = 0;               // N64_AUDIO_GROW_ONCE (test only)
     bool growOnceDone_ = false;
     size_t startTarget_ = 0;

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -83,7 +84,9 @@ sealed interface PauseScreen {
     /** Game settings over the paused game (approved mockup 2026-11-07, screen 9) for [saveName]. B goes back to the menu. */
     data class GameSettings(val saveName: String) : PauseScreen
     /** Resuming after a row read only at start changed (screen 10): Restart now or Later. [subtitle] names the rows. */
-    data class Restart(val subtitle: String) : PauseScreen
+    data class Restart(val subtitle: String,
+                       /** The Expansion Pak turned off (settings audit 2026-12-10, E1): Later (focused) or Restart fresh. */
+                       val fresh: Boolean = false) : PauseScreen
     /** RetroAchievements' sign-in, from a tap on the Sign-in expired pop-up; closes back to the game. */
     data object SignIn : PauseScreen
     /**
@@ -128,7 +131,7 @@ sealed interface PauseScreen {
      * seconds left, null before there's a rate; [done] == [total] says Starting. B skips: the game starts, the rest builds
      * while it runs.
      */
-    data class Preparing(val game: String, val done: Int, val total: Int, val left: Long?) : PauseScreen
+    data class Preparing(val game: String, val done: Int, val total: Int, val left: Long?, val hotkeyButton: Int = android.view.KeyEvent.KEYCODE_BUTTON_SELECT) : PauseScreen
     /** The pause menu's Hardcore row, Off to On (approved part B mockup 2026-11-16, screen 2): "Turn on Hardcore?", Cancel focused. */
     data object HardcoreOn : PauseScreen
 }
@@ -223,6 +226,8 @@ interface PauseActions {
     /** The menu's Game settings value: "3 changed" or "Global". */
     val gameSettingsLabel: String get() = ""
     fun restartNow()
+    /** Restart fresh: no state written or loaded (the Expansion Pak turned off). */
+    fun restartFresh() {}
     fun restartLater()
     /** Paks (approved paksmenu mockup 2026-11-17, screens 5-6): the card over the paused game. */
     fun openPaks() {}
@@ -259,6 +264,8 @@ interface PauseActions {
     fun gpuQuit() {}
     /** [PauseScreen.Preparing]'s B: start the game now. */
     fun prepareSkip() {}
+    /** [PauseScreen.Preparing]'s Quit: stop and go back, nothing saved (the game hasn't run). */
+    fun prepareQuit() {}
     /** The end card's rows: Start with GLideN64, or ([send]) send what happened first (Send reports off). */
     fun gpuStart(send: Boolean) {}
     /** Cheats' "Press GameShark button": back to the game with the button held for a second. */
@@ -449,7 +456,12 @@ fun PausePopup(screen: PauseScreen, title: String, saveSlotName: String, now: Lo
                 actions.pick(screen.save, it) }
             // In Hardcore (approved mockup A 2026-11-16, joey64-notes hardcore-restart.png): the line says a restart goes
             // Casual, Later is focused and keeps the change for the next start.
-            is PauseScreen.Restart -> if (hardcore == true) Column {
+            // The Expansion Pak turned off (E1, Joey 2026-12-10): a fresh restart, nothing loaded, so Hardcore isn't touched.
+            is PauseScreen.Restart -> if (screen.fresh) Column {
+                PopupTitle(stringResource(R.string.pause_restart_title), screen.subtitle)
+                com.joeysretro.joey64.launcher.components.JoeyRow(stringResource(R.string.pause_restart_later), Modifier.initialFocus()) { actions.restartLater() }
+                com.joeysretro.joey64.launcher.components.JoeyRow(stringResource(R.string.pause_restart_fresh)) { actions.restartFresh() }
+            } else if (hardcore == true) Column {
                 // PopupTitle's layout, with the Casual part brighter as drawn.
                 Column(Modifier.padding(horizontal = JoeyTheme.spacing.rowPadH).padding(bottom = 6.dp)) {
                     Text(stringResource(R.string.pause_restart_title), style = JoeyTheme.type.popupTitle, color = JoeyTheme.colors.text)
@@ -500,7 +512,10 @@ private fun SlotGrid(picker: PauseScreen.Picker, now: Long, onFocus: (Int) -> Un
                 )
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 2.dp)) {
+        // Slots past 10 (Increment save state automatically, 2026-12-14) can be many: the grid scrolls, focus brings its row in.
+        com.joeysretro.joey64.launcher.components.OutlineRoom {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 10.dp)) { // 10 dp: room for a focused cell's outline inside the scroll's clip
             // Older quit saves (Settings › Saves) make it longer than three rows of four: five to a row then.
             // The cells share the row's width (fixed 100 dp cells overflowed the popup: the last column came out narrower,
             // and "Auto save state 2" wrapped into its edge, Odin 2 Portal 2026-11-13).
@@ -517,6 +532,7 @@ private fun SlotGrid(picker: PauseScreen.Picker, now: Long, onFocus: (Int) -> Un
                     repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
         }
         // Approved undomenu2 mockup 2026-11-23: the window's undo, under the slots, only with something to undo (Down from
         // the bottom row reaches it). Its value: the save it puts back, or the slot it goes back to before.
@@ -676,11 +692,21 @@ private fun GpuTrialPopup(screen: PauseScreen, actions: PauseActions) {
     }
 }
 
-/** Preparing graphics (approved prepgfx mockup 2026-12-07): the text, a thin bar, "23 of 48" and the time left; B Skip. */
+/**
+ * Preparing graphics (approved prepgfx mockup 2026-12-07): the text, a thin bar, "23 of 48" and the time left; B Skip.
+ * Skip and Quit buttons under the count (prepquit mockup B, 2026-12-11), Skip focused; A presses the focused one.
+ */
 @Composable
 private fun PreparingPopup(screen: PauseScreen.Preparing, actions: PauseActions) {
     val c = JoeyTheme.colors
-    JoeyDialog(onDismiss = { actions.prepareSkip() }, hints = listOf(Hint("B", stringResource(R.string.hint_skip))), width = 470.dp) {
+    // The Quit hotkey (hotkey button + Start) quits here too: the card's window takes the keys, so the chord never reaches
+    // the activity while it is up. Start alone does nothing: on a slow first start (RG353P, 15-17 s of builds) a Start meant
+    // for the game quit it with nothing saved (rel16d-353, 2026-12-13).
+    var hotkeyHeld by remember { androidx.compose.runtime.mutableStateOf(false) }
+    JoeyDialog(onDismiss = { actions.prepareSkip() }, hints = listOf(Hint("A", stringResource(R.string.hint_select)),
+        Hint("B", stringResource(R.string.hint_skip))), onOptions = { if (hotkeyHeld) actions.prepareQuit() },
+        onPadButton = { if (it == screen.hotkeyButton) hotkeyHeld = true },
+        onPadButtonUp = { if (it == screen.hotkeyButton) hotkeyHeld = false }, width = 470.dp) {
         Column {
             PopupTitle(stringResource(R.string.prepgfx_title), com.joeysretro.joey64.launcher.components.gameName(screen.game))
             com.joeysretro.joey64.launcher.components.PromptText(androidx.compose.ui.text.AnnotatedString(stringResource(R.string.prepgfx_text)))
@@ -699,8 +725,13 @@ private fun PreparingPopup(screen: PauseScreen.Preparing, actions: PauseActions)
                 }
                 if (right != null) Text(right, color = c.textDim, style = JoeyTheme.type.small)
             }
-            // Something has to hold focus so B reaches the dialog; nothing to press (as the trial card).
-            Box(Modifier.size(1.dp).initialFocus().clearAndSetSemantics { }.pressable(rememberFocusState().first, onClick = {}))
+            Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp).fillMaxWidth(),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                com.joeysretro.joey64.launcher.components.JoeyButton(stringResource(R.string.hint_skip), primary = true,
+                    modifier = Modifier.weight(1f).initialFocus()) { actions.prepareSkip() }
+                com.joeysretro.joey64.launcher.components.JoeyButton(stringResource(R.string.prepgfx_quit), primary = false,
+                    modifier = Modifier.weight(1f)) { actions.prepareQuit() }
+            }
         }
     }
 }

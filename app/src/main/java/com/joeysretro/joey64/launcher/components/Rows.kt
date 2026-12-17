@@ -80,6 +80,10 @@ fun JoeyRow(
     experimental: Boolean = false,
     /** The detail line in gold: a warning about the row ("Didn't load", approved RetroArch preset mockup screen 5). */
     detailWarn: Boolean = false,
+    /** Gold words that start the detail line, after [detailLeadIcon] (Versions' "Has achievements", approved vertrophy
+     *  mockup C, 2026-12-10); [detail] follows them after " · ". */
+    detailLead: String? = null,
+    detailLeadIcon: Int? = null,
     onLongClick: (() -> Unit)? = null,
     onFocused: ((Boolean) -> Unit)? = null,
     leading: (@Composable RowScope.(focused: Boolean) -> Unit)? = null,
@@ -142,7 +146,7 @@ fun JoeyRow(
             if (at != null && at.first >= 0 && at.last < text.length)
                 addStyle(androidx.compose.ui.text.SpanStyle(color = lit, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), at.first, at.last + 1)
         }
-        if (!lock && !dot && !experimental && detail == null) Text(marked(label, labelMatch), style = JoeyTheme.type.row, color = labelColor, modifier = Modifier.weight(1f),
+        if (!lock && !dot && !experimental && detail == null && detailLead == null) Text(marked(label, labelMatch), style = JoeyTheme.type.row, color = labelColor, modifier = Modifier.weight(1f),
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         else androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
             // The label, then its marks: padlock, Experimental, the yellow dot.
@@ -154,7 +158,16 @@ fun JoeyRow(
                 if (experimental) ExperimentalTag()
                 if (dot) Box(Modifier.padding(start = 8.dp).size(6.dp).background(c.gold, androidx.compose.foundation.shape.CircleShape))
             }
-            if (detail != null) Text(marked(detail, detailMatch), style = JoeyTheme.type.small,
+            if (detailLead != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                val gold = if (!enabled) rowTextColor(c, focused, c.textDim) else rowValueColor(c, focused)
+                if (detailLeadIcon != null) androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(detailLeadIcon), contentDescription = null,
+                    tint = gold, modifier = Modifier.padding(end = 4.dp).size(12.dp))
+                Text(androidx.compose.ui.text.buildAnnotatedString {
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = gold)) { append(detailLead) }
+                    if (detail != null) append(androidx.compose.ui.res.stringResource(com.joeysretro.joey64.R.string.common_separator) + detail)
+                }, style = JoeyTheme.type.small, color = rowTextColor(c, focused, c.textDim), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            else if (detail != null) Text(marked(detail, detailMatch), style = JoeyTheme.type.small,
                 // A greyed row's reason reads in textDim (review sheet M34); only its label is faint.
                 color = if (!enabled) rowTextColor(c, focused, c.textDim) else if (detailWarn) rowValueColor(c, focused) else rowTextColor(c, focused, c.textDim),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -265,12 +278,55 @@ fun JoeyOption(
 @Composable
 fun KeyBadge(key: String) {
     val c = JoeyTheme.colors
+    val arrows = badgeArrows(key)
     Box(
         modifier = Modifier
             .background(c.keyBadge, RoundedCornerShape(50))
             .padding(horizontal = 6.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(key, style = JoeyTheme.type.hintKey, color = c.keyBadgeText) }
+    ) {
+        if (arrows == null) Text(key, style = JoeyTheme.type.hintKey, color = c.keyBadgeText)
+        else {
+            // ◀ ▶ ▲ ▼ drawn as triangles: Rubik has no such glyphs, so the fallback font's sat off centre in the badge.
+            // An invisible letter keeps a letter badge's height; the triangles are centred on the line's middle.
+            val arrowSize = 7.dp
+            val gap = 3.dp
+            Text("A", style = JoeyTheme.type.hintKey, color = androidx.compose.ui.graphics.Color.Transparent,
+                modifier = Modifier.widthIn(min = arrowSize * arrows.size + gap * (arrows.size - 1)))
+            val ink = c.keyBadgeText
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                val s = arrowSize.toPx()
+                val g = gap.toPx()
+                var x = (this.size.width - (s * arrows.size + g * (arrows.size - 1))) / 2f
+                val cy = this.size.height / 2f
+                for (a in arrows) {
+                    drawPath(arrowPath(a, x, cy, s), ink)
+                    x += s + g
+                }
+            }
+        }
+    }
+}
+
+/** The arrows a badge key is made of ("▶", "◀ ▶", "▲▼"), or null when it has anything else in it. */
+internal fun badgeArrows(key: String): List<Char>? {
+    val keys = key.filter { it != ' ' }
+    return if (keys.isNotEmpty() && keys.all { it in "◀▶▲▼" }) keys.toList() else null
+}
+
+/** One arrow in an [s] square from [x], centred on [cy]: a sideways one is [s] tall and 0.87 [s] wide, nudged towards
+ *  its point by a tenth so it looks centred (its weight is at the flat side). */
+private fun arrowPath(a: Char, x: Float, cy: Float, s: Float) = androidx.compose.ui.graphics.Path().apply {
+    val h = s / 2f
+    val w = s * 0.87f
+    val cx = x + h
+    when (a) {
+        '▶' -> { val l = cx - w / 2f + w * 0.1f; moveTo(l, cy - h); lineTo(l + w, cy); lineTo(l, cy + h) }
+        '◀' -> { val r = cx + w / 2f - w * 0.1f; moveTo(r, cy - h); lineTo(r - w, cy); lineTo(r, cy + h) }
+        '▲' -> { val b = cy + w / 2f - w * 0.1f; moveTo(cx - h, b); lineTo(cx, b - w); lineTo(cx + h, b) }
+        else -> { val t = cy - w / 2f + w * 0.1f; moveTo(cx - h, t); lineTo(cx, t + w); lineTo(cx + h, t) }
+    }
+    close()
 }
 
 /**

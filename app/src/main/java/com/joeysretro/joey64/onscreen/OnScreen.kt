@@ -30,22 +30,20 @@ enum class StatsCorner(@StringRes val label: Int, val spot: PopupSpot) {
 }
 
 /** Text size in sp: the mockup's 11, 13 and 15 px at its 870 px screen. */
-enum class StatsSize(@StringRes val label: Int, val sp: Float) { Small(R.string.onscreen_choice_size_small, 11f), Medium(R.string.onscreen_choice_size_medium, 13f), Large(R.string.onscreen_choice_size_large, 15f) }
+/** Extra small: approved statssize mockup 2026-12-14 (Full fits the RG DDS's black bar). */
+enum class StatsSize(@StringRes val label: Int, val sp: Float) { ExtraSmall(R.string.onscreen_choice_size_xsmall, 9f), Small(R.string.onscreen_choice_size_small, 11f), Medium(R.string.onscreen_choice_size_medium, 13f), Large(R.string.onscreen_choice_size_large, 15f) }
 
 /**
- * Layout (approved stats mockup 2, 2026-11-10: scratchpad build_stats2.py): Auto puts the stats down the black bar
- * beside the picture when it is wide enough, else in the corner.
+ * Background (approved statsbg mockup 2026-12-14, joey64-notes docs/img/statsbg.png): Dimmed, the see-through dark panel;
+ * AMOLED black, pure black with no panel while the stats are in the black bar (over the picture they keep the panel).
+ * The Layout row went with it: the stats are always one a line, in the bar when they fit, else at Position's corner.
  */
-enum class StatsLayout(@StringRes val label: Int, @StringRes val detail: Int) {
-    Auto(R.string.onscreen_choice_layout_auto, R.string.onscreen_choice_layout_auto_detail),
-    Side(R.string.onscreen_choice_layout_side, R.string.onscreen_choice_layout_side_detail),
-    Corner(R.string.onscreen_choice_layout_corner, R.string.onscreen_choice_layout_corner_detail),
-}
+enum class StatsBackground(@StringRes val label: Int) { Dimmed(R.string.onscreen_choice_bg_dimmed), Black(R.string.onscreen_choice_bg_black) }
 
 /** Graph (approved stats mockup 2): the frame times as a line (default) or bars. */
 enum class StatsGraph(@StringRes val label: Int) { Line(R.string.onscreen_choice_graph_line), Bars(R.string.onscreen_choice_graph_bars) }
 
-/** The eleven lines of What it shows (Full is all eleven). Game settings: approved stats mockup 2, 2026-11-10. */
+/** The eleven lines of What it shows (Full is Custom's default nine). Game settings: approved stats mockup 2, 2026-11-10. */
 enum class StatsLine(@StringRes val label: Int) {
     Fps(R.string.onscreen_choice_line_fps), Vps(R.string.onscreen_choice_line_vps), Speed(R.string.onscreen_choice_line_speed), Graph(R.string.onscreen_choice_line_graph), Load(R.string.onscreen_choice_line_load),
     Battery(R.string.onscreen_choice_line_battery), Ram(R.string.onscreen_choice_line_ram), Device(R.string.onscreen_choice_line_device), Driver(R.string.onscreen_choice_line_driver),
@@ -66,7 +64,7 @@ data class OnScreen(
     val stats: StatsMode = StatsMode.Off,
     val corner: StatsCorner = StatsCorner.TopRight,
     val size: StatsSize = StatsSize.Medium,
-    val layout: StatsLayout = StatsLayout.Auto,
+    val background: StatsBackground = StatsBackground.Dimmed,
     val graph: StatsGraph = StatsGraph.Line,
     val custom: Set<StatsLine> = StatsLine.CUSTOM_DEFAULT,
     val popStates: Boolean = true,
@@ -100,11 +98,19 @@ data class OnScreen(
         PopSwitch.RetroAchievements, PopSwitch.Always -> true
     }
 
+    /**
+     * The Stats overlay hotkey's step: Off, Simple, Full, then Custom only when its lines were changed from the default
+     * (2026-12-14: unchanged, Custom is the same as Full), then Off again.
+     */
+    val nextStats: StatsMode get() = stats.next.let { if (it == StatsMode.Custom && custom == StatsLine.CUSTOM_DEFAULT) it.next else it }
+
     /** The lines the overlay shows now (none when Off). */
     val lines: Set<StatsLine> get() = when (stats) {
         StatsMode.Off -> emptySet()
-        StatsMode.Simple -> setOf(StatsLine.Fps, StatsLine.Speed)
-        StatsMode.Full -> StatsLine.entries.toSet()
+        // 2026-12-14: Simple is FPS, VPS and Speed; Full is Custom's default lines (all eleven made the side panel wider
+        // than the black bar beside a 4:3 picture on the Thor).
+        StatsMode.Simple -> SIMPLE_LINES
+        StatsMode.Full -> StatsLine.CUSTOM_DEFAULT
         StatsMode.Custom -> custom
     }
 
@@ -126,13 +132,14 @@ data class OnScreen(
     fun toJson(): JSONObject = JSONObject().apply {
         put("version", 1)
         put("stats", stats.name); put("corner", corner.name); put("size", size.name)
-        put("layout", layout.name); put("graph", graph.name)
+        put("background", background.name); put("graph", graph.name)
         put("custom", JSONArray(StatsLine.entries.filter { it in custom }.map { it.name }))
         put("popStates", popStates); put("popScreenshots", popScreenshots); put("popReset", popReset); put("popHotkeys", popHotkeys)
         put("popSpeed", popSpeed); put("popPads", popPads); put("popStartup", popStartup); put("popGpu", popGpu)
     }
 
     companion object {
+        val SIMPLE_LINES: Set<StatsLine> = setOf(StatsLine.Fps, StatsLine.Vps, StatsLine.Speed)
 
         fun fromJson(o: JSONObject): OnScreen {
             val d = OnScreen()
@@ -142,7 +149,7 @@ data class OnScreen(
                 stats = pick(StatsMode.entries, "stats", d.stats),
                 corner = pick(StatsCorner.entries, "corner", d.corner),
                 size = pick(StatsSize.entries, "size", d.size),
-                layout = pick(StatsLayout.entries, "layout", d.layout),
+                background = pick(StatsBackground.entries, "background", d.background),
                 graph = pick(StatsGraph.entries, "graph", d.graph),
                 custom = custom ?: d.custom,
                 popStates = o.optBoolean("popStates", d.popStates),

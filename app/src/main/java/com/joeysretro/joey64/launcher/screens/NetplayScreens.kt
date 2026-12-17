@@ -189,6 +189,7 @@ fun NetplayScreen(model: LibraryModel, onHints: (List<Hint>) -> Unit, onClose: (
     val roomKeys = wifi.map { "room wifi ${it.ip}:${it.port}" } + publicRooms.map { "room public ${it.ip}:${it.port}" }
     val back = if (cardBack.startsWith("room ") && cardBack !in roomKeys) "host" else cardBack
 
+    com.joeysretro.joey64.launcher.components.OutlineRoom {
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 12.dp, bottom = 12.dp)) {
         // The actions row.
         // Scrolled before the margin, like the room rows: the cards run to the screen's edge, so a narrow screen shows
@@ -235,6 +236,7 @@ fun NetplayScreen(model: LibraryModel, onHints: (List<Hint>) -> Unit, onClose: (
                 }
             }
         }
+    }
     }
     if (picking) HostPickPopup(model, onDismiss = { picking = false }) { g -> picking = false; model.netplayHost(g) }
     if (joinCode) JoinByCodePopup(model, title = stringResource(R.string.netplay_join_code_title), subtitle = stringResource(R.string.netplay_join_code_subtitle)) { joinCode = false }
@@ -299,7 +301,7 @@ private fun RoomCard(model: LibraryModel, game: LibraryGame?, md5: String, gameT
             else Icon(painterResource(R.drawable.ic_rail_controls), null, tint = c.textDim, modifier = Modifier.size(24.dp))
         }
         Text(title, style = JoeyTheme.type.small, color = if (focused) c.gold else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp))
+            modifier = Modifier.padding(top = JoeyTheme.spacing.coverNameGap))
         Text(shortGame(gameTitle), style = JoeyTheme.type.small, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(androidx.compose.ui.text.buildAnnotatedString {
             append((if (lock) "🔒 " else "") + line)
@@ -322,7 +324,7 @@ private fun YourNamePopup(model: LibraryModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var text by remember { mutableStateOf(model.netplayMe().name) }
     val fallback = remember { model.netplayDefaultName() }
-    val signedIn = com.joeysretro.joey64.achievements.RaBridge.account.value != null
+    val signedIn = com.joeysretro.joey64.achievements.RaBridge.account.collectAsStateWithLifecycle().value != null
     JoeyDialog(onDismiss = onDismiss, hints = listOf(Hint("A", stringResource(R.string.hint_select)), Hint("B", stringResource(R.string.hint_cancel))), width = 470.dp) {
         Column {
             PopupTitle(stringResource(R.string.netplay_name_title), stringResource(R.string.netplay_name_subtitle))
@@ -427,7 +429,7 @@ private fun HostPickPopup(model: LibraryModel, onDismiss: () -> Unit, onPick: (L
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                 columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(hostCols), state = gridState,
                 modifier = Modifier.heightIn(max = 380.dp).padding(horizontal = 8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 8.dp, end = 8.dp, top = 11.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(sorted.size, key = { sorted[it].id }) { i ->
@@ -475,8 +477,8 @@ private fun PickTile(model: LibraryModel, game: LibraryGame, modifier: Modifier,
         // Like the library's tiles (2026-11-10): the focused game's name is gold and scrolls when it doesn't fit.
         Text(shortGame(com.joeysretro.joey64.launcher.components.gameName(game.title)), style = JoeyTheme.type.small, color = if (focused) c.gold else c.textSecondary, maxLines = 1,
             overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
-            // 8 dp: clear of the focus ring, which ran through the name's top at 3 (Thor 2026-11-12); the library has 6.
-            modifier = Modifier.padding(top = 8.dp)
+            // Clear of the focus ring, which ran through the name's top at 3 (Thor 2026-11-12), and of light mode's ring.
+            modifier = Modifier.padding(top = JoeyTheme.spacing.coverNameGap)
                 .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE,
                     animationMode = androidx.compose.foundation.MarqueeAnimationMode.Immediately,
                     initialDelayMillis = 900, repeatDelayMillis = 1_500) else Modifier))

@@ -13,6 +13,7 @@
 #define LOGI(...) joeyLog(ANDROID_LOG_INFO, "joey64host", __VA_ARGS__)
 
 std::atomic<bool> AudioOut::stallTestDone_{false};
+std::atomic<bool> AudioOut::loseTestDone_{false};
 
 namespace {
 int64_t nowNs() {
@@ -49,17 +50,20 @@ void AudioOut::onError(AAudioStream*, void* user, aaudio_result_t error) {
 // never got a timestamp, and Android aborted there (report 1268, Retroid Pocket Duo, 0.2.12: SIGABRT "ubsan:
 // mul-overflow" in IsochronousClockModel::convertPositionToTime <- prepareBuffersForStop <- requestStop, from the
 // stall watchdog's reopen after a resume). Close stops a stream that is still active, so it is left paused first.
-void AudioOut::endStream() {
+// A stream being reopened ([broken]: an error callback or the stall watchdog) is closed that way too, whatever it played
+// before: report 2418 (Duo, 0.2.14, Mario Golf) aborted the same way in requestStop on a stream that had played 22
+// minutes, then stopped asking for sound and timed out, so its clock model was as stale as a silent stream's.
+void AudioOut::endStream(bool broken) {
     if (!stream_) return;
     const aaudio_stream_state_t st = AAudioStream_getState(stream_);
-    const bool silent = cbNs_.load(std::memory_order_relaxed) < startedNs_;
+    const bool silent = broken || cbNs_.load(std::memory_order_relaxed) < startedNs_;
     if (silent && (st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED)) {
         if (AAudioStream_requestPause(stream_) == AAUDIO_OK) {
             aaudio_stream_state_t next = AAUDIO_STREAM_STATE_UNINITIALIZED;
             AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_PAUSING, &next, 200000000LL);
         }
-        LOGI("audio: a silent stream (state %d) paused before closing, not stopped", (int)st);
-    } else {
+        LOGI("audio: a %s stream (state %d) paused before closing, not stopped", broken ? "lost" : "silent", (int)st);
+    } else if (!broken) {
         AAudioStream_requestStop(stream_);
     }
     AAudioStream_close(stream_);
@@ -83,7 +87,7 @@ void AudioOut::reopenIfLost() {
                  (now - timeoutTimes_[0]) / 1e9);
         }
     }
-    endStream();
+    endStream(true);
     if (openStream()) {
         retryNs_ = 0;
         LOGI("audio: stream reopened");
@@ -153,14 +157,28 @@ bool AudioOut::openStream() {
     // underruns in 50 s, against 0-3 on Auto).
     const char* lowEnv = getenv("N64_AUDIO_LOW_MS");
     const int lowMs = lowEnv && atoi(lowEnv) > 0 ? std::min(atoi(lowEnv), (int)kMaxTargetMs) : 10;
-    const int startMs = mode == 1 ? lowMs : mode == 2 ? 60 : autoStart;
+    // Auto starts at three of the stream's bursts when that is more (2026-12-11, a Retroid Pocket Nova player's logs: no
+    // low-latency stream, perf mode NONE with 960-frame (20 ms) bursts; a 40 ms start underran 14-44 times per 5 s until
+    // the target had grown to 50-60 ms). The callback takes a whole burst at a time, so the ring needs room for one being
+    // taken while the next frame's sound arrives. Only bursts of 15 ms or more: our devices' low-latency bursts are 2-10 ms
+    // and keep today's start.
+    // N64_AUDIO_BURST_START=0 (dev): the old start.
+    const int burstFrames = AAudioStream_getFramesPerBurst(stream_);
+    const int burstMs = dstRate > 0 ? (burstFrames * 1000 + dstRate - 1) / dstRate : 0;
+    const char* bs = getenv("N64_AUDIO_BURST_START");
+    const bool burstStart = !(bs && *bs == '0') && !(sm && atoi(sm) > 0) && burstMs >= 15;
+    // At most 60 ms (Odin 3 Portal, plain stream with 40 ms bursts, run-ahead 1: three bursts started at 123 ms; 60 ms
+    // underran 6-10 times in the first 5 s and never after, 40 ms 10-34, audab2-o3p).
+    const int autoStartB = burstStart ? std::max(autoStart, std::min(3 * burstMs, 60)) : autoStart;
+    const int startMs = mode == 1 ? lowMs : mode == 2 ? std::max(60, autoStartB) : autoStartB;
     grow_ = mode != 1;
     target_ = (size_t)dstRate * startMs / 1000 * 2;
     startTarget_ = target_; quietWindows_ = 0;
     keep_.store(target_, std::memory_order_relaxed);
     {
         const char* fd = getenv("N64_AUDIO_FADE"); fadeOn_ = fd && *fd == '1';
-        const char* sh = getenv("N64_AUDIO_SHRINK"); shrinkOn_ = sh && *sh == '1';
+        // On by default since 2026-12-08; N64_AUDIO_SHRINK=0 turns it off.
+        const char* sh = getenv("N64_AUDIO_SHRINK"); shrinkOn_ = !(sh && *sh == '0');
         // N64_AUDIO_GROW_ONCE=<ms> (test only): the target grows by this once, as if underruns had grown it, so the shrink
         // can be measured where a game doesn't underrun by itself.
         const char* go = getenv("N64_AUDIO_GROW_ONCE"); growOnceMs_ = go ? atoi(go) : 0; growOnceDone_ = false;
@@ -199,6 +217,7 @@ bool AudioOut::openStream() {
     {
         const char* sw = getenv("N64_AUDIO_STALL_WATCH"); stallWatch_ = !(sw && *sw == '0');
         const char* st = getenv("N64_AUDIO_STALL_TEST"); stallTestS_ = st ? atof(st) : 0;
+        { const char* lt = getenv("N64_AUDIO_LOSE_TEST"); loseTestS_ = lt ? atof(lt) : 0; }
     }
     cbNs_.store(0, std::memory_order_relaxed);
     startedNs_ = nowNs();
@@ -231,7 +250,7 @@ void AudioOut::setPanelRefreshNs(uint64_t ns) {
     LOGI("audio: smoothed audio wait %s (panel refresh %.2f ms)", on ? "on" : "off", ns / 1e6);
 }
 
-void AudioOut::waitForRoom() {
+void AudioOut::keepAlive() {
     if (stallWatch_ && !watchGaveUp_ && stream_ && !paused_ && !lost_) {
         const int64_t now = nowNs(), cb = cbNs_.load(std::memory_order_relaxed);
         const bool started = cb >= startedNs_;   // a callback since the start or resume
@@ -250,6 +269,10 @@ void AudioOut::waitForRoom() {
         }
     }
     reopenIfLost();
+}
+
+void AudioOut::waitForRoom() {
+    keepAlive();
     if (!stream_) return;
     if (resumeDrop_.load(std::memory_order_acquire)) {
         // Resumed, and the callback hasn't run yet: no wait (see resumeDrop_). Half a second without a callback
@@ -518,6 +541,13 @@ aaudio_data_callback_result_t AudioOut::cb(AAudioStream*, void* user, void* data
             stallTestDone_.store(true, std::memory_order_relaxed);
             memset(data, 0, samples * sizeof(float));
             return AAUDIO_CALLBACK_RESULT_STOP;
+        }
+    }
+    if (self->loseTestS_ > 0 && !loseTestDone_.load(std::memory_order_relaxed)) {
+        self->loseTestFrames_ += frames;
+        if (self->loseTestFrames_ > self->loseTestS_ * self->dstRate_) {
+            loseTestDone_.store(true, std::memory_order_relaxed);
+            self->lost_ = true;   // as an error callback does, the stream still started
         }
     }
     if (self->resumeDrop_.load(std::memory_order_acquire)) {

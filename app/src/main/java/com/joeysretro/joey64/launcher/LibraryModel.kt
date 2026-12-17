@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import com.joeysretro.joey64.launcher.library.LibraryArrange
 import com.joeysretro.joey64.launcher.data.LibraryGame
@@ -172,6 +173,16 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
                 before = now
             }
         }
+        // Download box art turned Off stops a run already going (settings audit 2026-12-10, D1: it ran on for minutes).
+        viewModelScope.launch {
+            settings.settings.map { it.downloadBoxArt }.distinctUntilChanged().collect { on ->
+                if (!on && art?.isActive == true) {
+                    JLog.i(TAG, "box art: Download box art off, the run stops")
+                    art?.cancel(); artAgain = false
+                    _artPaused.value = false; _artOffline.value = false
+                }
+            }
+        }
         // A first-run bring-in replaced the library lists (favourites, collections, No box art): read them again.
         viewModelScope.launch {
             com.joeysretro.joey64.saves.SettingsMirror.broughtIn.collect { n ->
@@ -217,10 +228,12 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
     /**
      * [games] in the ticked Regions, one version per game when that's on (Settings › Library, approved 2026-11-08),
      * with the betas as Regions › Betas and demos says, and each folded game's copies (Versions, approved mockup 3,
-     * 2026-11-11).
+     * 2026-11-11). Signed in to RetroAchievements, a copy with achievements plays first (the set list in [facts]).
      */
-    val arranged: StateFlow<LibraryArrange.Arranged?> = combine(games, settings.settings, _facts, _saveCounts) { g, s, f, n ->
-        g?.let { LibraryArrange.arrange(it, s.regions, s.oneVersion, f?.listed.orEmpty(), s.betas, n) }
+    val arranged: StateFlow<LibraryArrange.Arranged?> = combine(games, settings.settings, _facts, _saveCounts,
+        com.joeysretro.joey64.achievements.RaBridge.account) { g, s, f, n, ra ->
+        g?.let { LibraryArrange.arrange(it, s.regions, s.oneVersion, f?.listed.orEmpty(), s.betas, n,
+            if (ra != null) f?.withSets.orEmpty() else emptySet()) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** What the library grid lays out before its view (All games, a collection, a filter). */
@@ -801,7 +814,7 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
         val note = if (always) {
             val store = com.joeysretro.joey64.saves.SavesStore(app)
             val to = if (slot == FRESH) com.joeysretro.joey64.saves.ContinueOnPlay.Never else com.joeysretro.joey64.saves.ContinueOnPlay.Always
-            store.save(store.read().copy(continueOnPlay = to))
+            store.save(store.read().alwaysFromPlay(fresh = slot == FRESH))
             JLog.i(TAG, "Continue on Play set to ${to.name} from Play's popup")
             app.getString(if (slot == FRESH) com.joeysretro.joey64.R.string.ingame_playnote_fresh else com.joeysretro.joey64.R.string.ingame_playnote_auto)
         } else null
@@ -874,6 +887,8 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
             com.joeysretro.joey64.staterequest.StateRequests.sweep(app)
             // The players' reports' fastest drivers per GPU, looked at again every 15 minutes (DataFeed) (approved drvspeed mockup 2026-11-15, screen 4)
             com.joeysretro.joey64.GpuOrder.refresh(app)
+            // Per-GPU switch changes from joey64-data (GpuSwitches), on the same 15-minute look
+            com.joeysretro.joey64.GpuSwitches.refresh(app)
         }
         if (!com.joeysretro.joey64.reports.ReportPrefs.asked(app)) _askReports.value = true
         val p = plays

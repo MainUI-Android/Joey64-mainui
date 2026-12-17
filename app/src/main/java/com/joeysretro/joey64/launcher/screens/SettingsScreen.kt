@@ -373,9 +373,9 @@ internal fun SettingsTabs(
     // More tabs than the width holds (eight since Library): the row scrolls, keeping the one in use
     // in view, and a label never wraps or shrinks.
     val bring = remember(labels.size) { List(labels.size) { androidx.compose.foundation.relocation.BringIntoViewRequester() } }
-    // A tab comes into view with 8 dp to spare each side, so its focus outline shows at the row's ends.
+    // A tab comes into view with 12 dp to spare each side, so its focus outline shows at the row's ends.
     val sizes = remember(labels.size) { IntArray(labels.size) }
-    val spare = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
+    val spare = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() } // light mode's outline reaches ~10 dp past a tab
     suspend fun show(i: Int) {
         val w = sizes.getOrNull(i) ?: return
         bring[i].bringIntoView(androidx.compose.ui.geometry.Rect(-spare, 0f, w + spare, 1f))
@@ -392,7 +392,8 @@ internal fun SettingsTabs(
                 .onFocusChanged { if (it.isFocused) { onTabFocused?.invoke(i); scope.launch { show(i) } } }
                 .then(m)
                 .then(if (i in dots) Modifier.semantics { stateDescription = activeChallenge } else Modifier)
-                .then(if (i == on) Modifier.background(c.chip, RoundedCornerShape(6.dp)) else Modifier)
+                .then(if (com.joeysretro.joey64.launcher.components.LocalTabFocused.current) Modifier.background(c.buttonPrimary, RoundedCornerShape(6.dp))
+                    else if (i == on) Modifier.background(c.chip, RoundedCornerShape(6.dp)) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 4.dp)) {
                 val count = counts.getOrNull(i)
                 val text = if (count == null) androidx.compose.ui.text.AnnotatedString(label) else androidx.compose.ui.text.buildAnnotatedString {

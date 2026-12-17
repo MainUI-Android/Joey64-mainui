@@ -32,6 +32,7 @@ import com.joeysretro.joey64.launcher.theme.LocalJoeySpacing
 import com.joeysretro.joey64.launcher.theme.LocalJoeyType
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -111,6 +112,8 @@ fun JoeyDialog(
     interceptBack: (() -> Boolean)? = null,
     /** Any other pad button (L1/R1, ...), offered on its down edge; both edges are swallowed. */
     onPadButton: ((keyCode: Int) -> Unit)? = null,
+    /** A pad button's up edge (other than those handled above), for a popup that tracks a button held, such as the hotkey button. */
+    onPadButtonUp: ((keyCode: Int) -> Unit)? = null,
     /** The card's width; most popups are a fixed width, a picker with a preview is wider. */
     width: Dp = 360.dp,
     /**
@@ -141,7 +144,7 @@ fun JoeyDialog(
     wrap: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val spec = PopupSpec(onDismiss, hints, dismissible, tapOutsideCloses, onOptions, interceptBack, onPadButton, width,
+    val spec = PopupSpec(onDismiss, hints, dismissible, tapOutsideCloses, onOptions, interceptBack, onPadButton, onPadButtonUp, width,
         fullScreen, atTop, riseWithKeyboard, sidePanel, hintEnd, bare, wrap,
         JoeyTheme.colors, JoeyTheme.type, JoeyTheme.spacing, content)
     val entry = remember { PopupEntry(spec) }
@@ -191,7 +194,7 @@ val LocalPopupHost = androidx.compose.runtime.staticCompositionLocalOf<PopupHost
 /** Everything a [JoeyDialog] call was given, and the theme where it was called (its content is drawn in the host). */
 internal class PopupSpec(
     val onDismiss: () -> Unit, val hints: List<Hint>, val dismissible: Boolean, val tapOutsideCloses: Boolean,
-    val onOptions: (() -> Unit)?, val interceptBack: (() -> Boolean)?, val onPadButton: ((Int) -> Unit)?,
+    val onOptions: (() -> Unit)?, val interceptBack: (() -> Boolean)?, val onPadButton: ((Int) -> Unit)?, val onPadButtonUp: ((Int) -> Unit)?,
     val width: Dp, val fullScreen: Boolean, val atTop: Boolean, val riseWithKeyboard: Boolean, val sidePanel: Boolean,
     val hintEnd: String?, val bare: Boolean, val wrap: Boolean,
     val colors: com.joeysretro.joey64.launcher.theme.JoeyColors, val type: com.joeysretro.joey64.launcher.theme.JoeyType,
@@ -368,6 +371,12 @@ private fun PopupCard(entry: PopupEntry, active: Boolean) {
         }
     }
     var aDownTime by remember { mutableLongStateOf(-1L) }
+    // Select is held (it confirms like A, and is also the usual hotkey button for a chord with Start)
+    var selectHeld by remember { mutableStateOf(false) }
+    // Select let go during a Select + Start chord: its release reaches onPadButtonUp after Start's, so a card's Start
+    // still sees the hotkey button held when Select comes up first (RG353P 12-15: most hands let go of Select first)
+    var chordStart by remember { mutableStateOf(false) }
+    var selectUpLate by remember { mutableStateOf(false) }
     // B and Start act only on a release whose press this popup saw, as A does (queue: "After 0.2.9: menus act only on a
     // release whose press they saw", 2026-11-29): a release left over from the key that opened it, or from a pad
     // that dropped mid-press, does nothing.
@@ -471,6 +480,14 @@ private fun PopupCard(entry: PopupEntry, active: Boolean) {
                     when (native.keyCode) {
                         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_SELECT -> {
                             if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) aDownTime = native.downTime
+                            // Select also reaches onPadButton, so a card can see the hotkey button held (Preparing graphics: hotkey + Start quits)
+                            if (native.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
+                                if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) { selectHeld = true; p.onPadButton?.invoke(native.keyCode) }
+                                if (native.action == KeyEvent.ACTION_UP) {
+                                    selectHeld = false
+                                    if (chordStart) selectUpLate = true else p.onPadButtonUp?.invoke(native.keyCode)
+                                }
+                            }
                             if (native.action == KeyEvent.ACTION_UP && !native.isCanceled && native.downTime == aDownTime) {
                                 aDownTime = -1L
                                 // Posted so it isn't dispatched from inside this dispatch.
@@ -503,16 +520,25 @@ private fun PopupCard(entry: PopupEntry, active: Boolean) {
                             true
                         }
                         KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> {
-                            if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) startDownTime = native.downTime
+                            if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                                startDownTime = native.downTime
+                                // Select + Start is a chord: letting go of Select after it isn't a confirm
+                                if (selectHeld) { aDownTime = -1L; chordStart = true }
+                            }
                             if (native.action == KeyEvent.ACTION_UP && !native.isCanceled && native.downTime == startDownTime) {
                                 startDownTime = -1L
                                 p.onOptions?.invoke()
+                            }
+                            if (native.action == KeyEvent.ACTION_UP) {
+                                chordStart = false
+                                if (selectUpLate) { selectUpLate = false; p.onPadButtonUp?.invoke(KeyEvent.KEYCODE_BUTTON_SELECT) }
                             }
                             true
                         }
                         else -> {
                             val pad = KeyEvent.isGamepadButton(native.keyCode)
                             if (pad && native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) p.onPadButton?.invoke(native.keyCode)
+                            if (pad && native.action == KeyEvent.ACTION_UP) p.onPadButtonUp?.invoke(native.keyCode)
                             pad
                         }
                     }

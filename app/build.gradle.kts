@@ -79,6 +79,13 @@ val checkBundledFiles by tasks.registering {
         @Suppress("UNCHECKED_CAST")
         val list = (groovy.json.JsonSlurper().parse(bundledJson) as Map<String, Any?>)["drivers"] as List<Map<String, Any?>>
         for (d in list) expect(File(drivers, d["file"] as String), d["md5"] as String?, "bundled.json")
+        // Anything else in assets/drivers would ship too: drivers taken out stayed in untracked trees (purple19/, turnipz/,
+        // ~26 MB, 0.2.16 audit B2). Only bundled.json's files may be there.
+        val listed = list.map { (it["file"] as String).replace('\\', '/') }.toSet()
+        drivers.walkTopDown().filter { it.isFile }.forEach { f ->
+            val rel = f.relativeTo(drivers).invariantSeparatorsPath
+            if (rel !in listed) problems += "not in bundled.json, would ship: $f (move it out of assets/drivers)"
+        }
         for (name in listOf("liblibrashader_capi.so", "libc++_shared.so"))
             if (!File(jni, name).isFile) problems += "missing: ${File(jni, name)}"
         // vosk's speech library for Hey You, Pikachu! (devtools/fetch-vosk.sh): the 16 KB-aligned one from vosk-android 0.3.75
@@ -100,8 +107,8 @@ android {
         minSdk = 29
         // Google Play: new apps and updates target Android 16 (API 36) since 2026-08-31.
         targetSdk = 36
-        versionCode = System.getenv("MAINUI_VERSION_CODE")?.toInt() ?: 24
-        versionName = System.getenv("MAINUI_VERSION_NAME") ?: "0.2.15"
+        versionCode = System.getenv("MAINUI_VERSION_CODE")?.toInt() ?: 26
+        versionName = System.getenv("MAINUI_VERSION_NAME") ?: "0.2.17"
         ndk { abiFilters += "arm64-v8a" }
         // 16 KB page alignment for the host and the driver hooks (Google Play rejects 4 KB-aligned libraries; NDK 27
         // still links at 4 KB by default). The core and librashader get theirs in their own builds.

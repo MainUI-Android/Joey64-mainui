@@ -253,6 +253,8 @@ static uint64_t (*g_rdpCompiling)() = nullptr;
 // core), for the window over the game's first start after a shader-changing update (approved prepgfx mockup 2026-12-07).
 static uint64_t (*g_rdpPrepare)() = nullptr;
 static void (*g_rdpPrepareSkip)() = nullptr;
+// Thread item 1 (2026-12-11): the core's GPU-wait spin, set while running (N64_SPIN_SHORT); null in an older core.
+static void (*g_rdpSetSpin)(unsigned) = nullptr;
 // Dev: the core's joey64_rdp_settle (waits until RDRAM holds everything the RDP drew), for N64_HASH_RAM.
 static void (*g_rdpSettle)() = nullptr;
 // One border for the whole play, the same in every scene (2026-12-08): a game we measured gets its border from
@@ -477,6 +479,13 @@ static void applyLiveOptions() {
             LOGI("option override (live, after fast-forward): %s = %s", k.c_str(), v.c_str());
             continue;
         }
+        // The same for the VI filters fast-forward's Sharp look holds off (settings audit 2026-12-10): the Upscale
+        // hotkeys now send Look Auto's filters with the resolution, and set now they'd be lost when the look comes back.
+        if (g_upscaleFfApplied && (k == kFfSharpKeys[0] || k == kFfSharpKeys[1])) {
+            g_ffSharpBefore[k == kFfSharpKeys[0] ? 0 : 1] = v;
+            LOGI("option override (live, after fast-forward): %s = %s", k.c_str(), v.c_str());
+            continue;
+        }
         g_optionOverrides[k] = v;
         LOGI("option override (live): %s = %s", k.c_str(), v.c_str());
     }
@@ -590,6 +599,12 @@ std::string gameSharkHeld(const std::string& line) {
 void applyCheats() {
     std::lock_guard<std::mutex> lk(g_cheatsMutex);
     core.cheat_reset();
+    // A netplay room (settings audit 2026-12-10, N1/P1): no cheats, codes or GameShark button for any player, so every
+    // player runs the same game. N64_ROOM_CHEATS=1 gives the old way (each player's own).
+    if (g_netplay && !(getenv("N64_ROOM_CHEATS") && atoi(getenv("N64_ROOM_CHEATS")) == 1)) {
+        LOGI("cheats: %zu not used in a netplay room", g_cheats.size());
+        return;
+    }
     // RetroAchievements Hardcore: no cheats (and no GameShark button), whatever the list holds; only the widescreen code.
     if (Cheevos::hardcore()) {
         for (size_t i = 0; i < g_hcCheats.size(); ++i) { core.cheat_set((unsigned)i, true, g_hcCheats[i].c_str()); LOGI("Hardcore keeps widescreen code: %s", g_hcCheats[i].c_str()); }
@@ -1183,6 +1198,7 @@ void retrySwapchainIfDue() {
 
 std::string gpuClockText();
 std::string clocksText();
+std::string threadsText();
 // Logs emulated frames/s (retro_run calls), presented and duped frames every 5 s.
 void logStats() {
     using clock = std::chrono::steady_clock;
@@ -1249,11 +1265,19 @@ void logStats() {
                           g_statFenceMs / g_statRuns, g_statPresentMs / g_statRuns);
         }
     }
-    LOGI("stats: %.1f emu fps, %.1f presented, %.1f dupes (%ux%u), run %.2f ms%s%s, wait %.2f ms, "
+    // Dev N64_FRAMES_IN_FLIGHT: the frame starts its cap held this window and how long, part of "wait" (beginFrame).
+    char cap[96] = "";
+    if (g_vulkan) {
+        uint32_t capBlocks; double capMs;
+        if (const int c = g_vk.takeFlightCap(capBlocks, capMs); c > 0 && g_statRuns > 0)
+            snprintf(cap, sizeof cap, " (in-flight cap %d: %u blocks, %.0f ms, %.2f ms a frame)", c, capBlocks, capMs,
+                     capMs / g_statRuns);
+    }
+    LOGI("stats: %.1f emu fps, %.1f presented, %.1f dupes (%ux%u), run %.2f ms%s%s, wait %.2f ms%s, "
          "audio wait %.2f ms, fill %.0f/%.0f ms, %d underruns, device %.0f ms%s, slowest frame %.1f ms, %d over 33 ms%s%s, "
          "audio in %.0f Hz, out %.0f Hz",
          g_statRuns / secs, g_statPresents / secs, g_statDupes / secs, g_lastW, g_lastH,
-         g_statRunMs / g_statRuns, split, drew, g_statWaitMs / g_statRuns, g_statAudioWaitMs / g_statRuns, fillMs,
+         g_statRunMs / g_statRuns, split, drew, g_statWaitMs / g_statRuns, cap, g_statAudioWaitMs / g_statRuns, fillMs,
          targetMs, underruns, g_audio.outputLatencyMs(), lat, g_statSlowestMs, g_statSlowFrames,
          gpuClockText().c_str(), Thermal::text().c_str(), audioIn, audioOut);
     hitch::logStatus();
@@ -1269,6 +1293,10 @@ void logStats() {
     {
         std::string c = clocksText();
         if (!c.empty()) LOGI("clocks: %s", c.c_str());
+    }
+    {
+        static const bool threadStats = getenv("N64_THREAD_STATS") && *getenv("N64_THREAD_STATS") == '1';
+        if (threadStats) { std::string t = threadsText(); if (!t.empty()) LOGI("threads: %s", t.c_str()); }
     }
     g_statRuns = g_statPresents = g_statDupes = 0;
     g_statRunMs = g_statWaitMs = g_statAudioWaitMs = g_statSlowestMs = 0;
@@ -1299,6 +1327,91 @@ static long readLong(const char* path) {
     fclose(f);
     return v;
 }
+// Thread item 2, DEV N64_THREAD_STATS=1 (2026-12-11; ARMSX2's ThreadObserver, cut down): every 5 s, each thread busy
+// 0.5% of a core or more: name (the core's are "j64-..." with N64_THREAD_NAMES=1; ours "emu"), CPU %, run-queue wait %
+// (both from /proc/<tid>/schedstat, % of wall time) and the core it last ran on; then each cluster's mean clock over the
+// window from time_in_state, where the app may read it (a cur_freq read only shows the clock while we run).
+std::string threadsText() {
+    struct Prev { uint64_t run, wait; };
+    static std::unordered_map<int, Prev> prev;
+    static std::chrono::steady_clock::time_point at;
+    static std::vector<std::vector<std::pair<long, long long>>> tisPrev(16);
+    static int tisOk = -1;
+    const auto now = std::chrono::steady_clock::now();
+    const double wallNs = at.time_since_epoch().count() ? std::chrono::duration<double, std::nano>(now - at).count() : 0;
+    at = now;
+    struct Row { double run, wait; std::string name; int cpu; };
+    std::vector<Row> rows;
+    std::unordered_map<int, Prev> cur;
+    const pid_t me = gettid();
+    if (DIR* d = opendir("/proc/self/task")) {
+        while (dirent* e = readdir(d)) {
+            const int tid = atoi(e->d_name);
+            if (tid <= 0) continue;
+            char path[64], buf[512];
+            snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", tid);
+            unsigned long long run = 0, wait = 0;
+            FILE* f = fopen(path, "r");
+            if (!f) continue;
+            const bool ok = fscanf(f, "%llu %llu", &run, &wait) == 2;
+            fclose(f);
+            if (!ok) continue;
+            cur[tid] = {run, wait};
+            auto it = prev.find(tid);
+            if (wallNs <= 0 || it == prev.end()) continue;
+            const double runPct = (run - it->second.run) * 100.0 / wallNs, waitPct = (wait - it->second.wait) * 100.0 / wallNs;
+            if (runPct < 0.5) continue;
+            std::string name = "?";
+            snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+            if ((f = fopen(path, "r"))) { if (fgets(buf, sizeof buf, f)) { name = buf; while (!name.empty() && name.back() == '\n') name.pop_back(); } fclose(f); }
+            if (tid == me) name = "emu";
+            int cpu = -1;
+            snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+            if ((f = fopen(path, "r"))) {
+                if (fgets(buf, sizeof buf, f)) {
+                    // field 39 (processor), counted after the ')' that ends the name
+                    if (const char* q = strrchr(buf, ')')) { int field = 2; for (const char* c = q + 1; *c; ++c) if (*c == ' ' && ++field == 39) { cpu = atoi(c + 1); break; } }
+                }
+                fclose(f);
+            }
+            rows.push_back({runPct, waitPct, name, cpu});
+        }
+        closedir(d);
+    }
+    prev.swap(cur);
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.run > b.run; });
+    std::string out;
+    char one[96];
+    for (size_t i = 0; i < rows.size() && i < 10; ++i) {
+        snprintf(one, sizeof one, "%s%s %.1f%% (wait %.1f%%) cpu%d", i ? ", " : "", rows[i].name.c_str(), rows[i].run, rows[i].wait, rows[i].cpu);
+        out += one;
+    }
+    // Cluster mean clocks from time_in_state (freq kHz, time in 10 ms units)
+    std::string means;
+    for (int pol = 0; pol < 16 && tisOk != 0; ++pol) {
+        char path[96];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpufreq/policy%d/stats/time_in_state", pol);
+        FILE* f = fopen(path, "r");
+        if (!f) continue;
+        std::vector<std::pair<long, long long>> now2;
+        long fr; long long t;
+        while (fscanf(f, "%ld %lld", &fr, &t) == 2) now2.emplace_back(fr, t);
+        fclose(f);
+        if (now2.empty()) continue;
+        tisOk = 1;
+        auto& old = tisPrev[pol];
+        if (old.size() == now2.size()) {
+            double sum = 0, tot = 0;
+            for (size_t k = 0; k < now2.size(); ++k) { const double dt = now2[k].second - old[k].second; sum += dt * now2[k].first; tot += dt; }
+            if (tot > 0) { snprintf(one, sizeof one, "%spolicy%d %.0f", means.empty() ? "" : ", ", pol, sum / tot / 1000); means += one; }
+        }
+        old.swap(now2);
+    }
+    if (tisOk < 0) { tisOk = 0; LOGI("threads: time_in_state not readable here"); }
+    if (!means.empty()) out += "; mean clocks " + means + " MHz";
+    return out;
+}
+
 std::string clocksText() {
     static int policies = -1;            // policy numbers found, as a bit set
     if (policies < 0) {
@@ -1595,6 +1708,7 @@ bool runStateRequest(StateRequest& req, int timeoutMs) {
 static cpu_set_t g_bigCpus;
 static int g_primeCpu = -1;
 static int g_cpuCount = 0; // cores with a cpu_capacity file (pinToBigCores)
+static int g_cap[CPU_SETSIZE] = {}; // each core's cpu_capacity (pinToBigCores)
 
 // Keep the emulation thread on the big cores (capacity within 80% of the fastest): left to the
 // scheduler it starts on little cores and only migrates as load builds. M4 adds thermal fallback.
@@ -1610,6 +1724,7 @@ void pinToBigCores() {
         if (cap[n] > maxCap) maxCap = cap[n];
     }
     g_cpuCount = n;
+    for (int i = 0; i < n; ++i) g_cap[i] = cap[i];
     if (!maxCap) return;
     cpu_set_t set; CPU_ZERO(&set);
     std::string cores;
@@ -1639,6 +1754,20 @@ bool splitBigCores() {
     bool& init = g_splitInit;
     static int tries = 0;
     if (!init) {
+        // Thread item 3, DEV N64_PRIME_RULE=1 (2026-12-11; ARMSX2 Placement.h kPrimeCoreRatio): the emulation thread gets a
+        // core of its own only where that core is a prime, 10% or more above the next big core; elsewhere (Dimensity 8300:
+        // 1024 vs 996) it keeps every big core, shared with the helpers, and one cluster can sleep.
+        static const bool primeRule = getenv("N64_PRIME_RULE") && *getenv("N64_PRIME_RULE") == '1';
+        if (primeRule && g_primeCpu >= 0) {
+            int next = 0;
+            for (int i = 0; i < g_cpuCount; ++i) if (i != g_primeCpu && CPU_ISSET(i, &g_bigCpus) && g_cap[i] > next) next = g_cap[i];
+            if (next > 0 && g_cap[g_primeCpu] * 100 < next * 110) {
+                LOGI("emu thread not split: no prime core (cpu %d %d vs %d, under 10%% faster) (N64_PRIME_RULE=1)", g_primeCpu, g_cap[g_primeCpu], next);
+                init = true;
+                return true;
+            }
+            LOGI("emu thread split: cpu %d is a prime (%d vs %d) (N64_PRIME_RULE=1)", g_primeCpu, g_cap[g_primeCpu], next);
+        }
         static const bool oldPick = getenv("N64_PIN_PRIME") && *getenv("N64_PIN_PRIME") == '0';
         int last = -1;
         if (!oldPick && g_primeCpu >= 0 && CPU_COUNT(&g_bigCpus) >= 2) {
@@ -1723,7 +1852,7 @@ std::vector<int32_t> coreWorkerThreads() {
             std::string p = "/proc/self/task/" + std::to_string(tid) + "/comm";
             FILE* f = fopen(p.c_str(), "r");
             if (!f) continue;
-            if (fgets(name, sizeof name, f) && strcmp(name, self) == 0) out.push_back(tid);
+            if (fgets(name, sizeof name, f) && (strcmp(name, self) == 0 || strncmp(name, "j64-", 4) == 0)) out.push_back(tid);
             fclose(f);
         }
         closedir(d);
@@ -1787,6 +1916,29 @@ void runLoop() {
     // alone, as mode 3 does, and is never let go for a test. A pin that ends after 5 quiet seconds starts over at 10 s.
     const bool pinShort = pinOnWaits && !(getenv("N64_PIN_SHORT") && *getenv("N64_PIN_SHORT") == '0');
     int pinLong = 0, pinHoldS = 10, pinTesting = 0; int64_t pinSince = 0;
+    // Thread item 1, DEV N64_SPIN_SHORT=<us> (2026-12-11; research/thread-placement-2026-12-11.md, ARMSX2 WaitPolicy): the
+    // core's GPU waits spin up to <us> before sleeping only while frames run short of time (uncapped, fast-forward, or 3+
+    // frames a second whose run took over 85% of the frame), so the CPU governor doesn't read the waits as idle and drop
+    // the emulation core's clock (Odin 2 Portal Conker under arMLEt: cpu7 3187 -> 2480 MHz); at a comfortable 60 they sleep.
+    // A fixed spin set for a test (N64_RDP_WAIT_SPIN_US, read by the core) wins: switching it here would set it to 0 at
+    // every comfortable second.
+    const char* eFixedSpin = getenv("N64_RDP_WAIT_SPIN_US");
+    const bool fixedSpin = eFixedSpin && *eFixedSpin;
+    const int spinShortEnv = getenv("N64_SPIN_SHORT") ? atoi(getenv("N64_SPIN_SHORT")) : 0;
+    const unsigned spinShortUs = fixedSpin || spinShortEnv <= 0 ? 0 : (unsigned)spinShortEnv;
+    bool spinOn = false; int spinLong = 0, spinChanges = 0; int64_t spinCheckAt = 0;
+    // A1 (2026-12-14): long frames the GPU's own drawing fills (GPU drew >= N64_SPIN_GPU_PCT % of the frame, 80 by
+    // default) don't turn the spin on: there the wait is the GPU's, spinning can't shorten it and only burns power (RG 476H
+    // / Flip PD 1x +6.3% W, spinpw7). Needs the core's GPU time (N64_GPU_TIME); without it, or with =0, as before.
+    const int spinGpuPct = getenv("N64_SPIN_GPU_PCT") ? atoi(getenv("N64_SPIN_GPU_PCT")) : 80;
+    int spinFrames = 0; uint64_t spinGpuNsBefore = 0; bool spinGpuBound = false;
+    // And only while the game falls behind (2026-12-14): long frames that still keep full speed don't need the clock
+    // held up (Flip PD capped 1x: 30.3 shown a second with and without the spin, +0.10 W with it). A second under 97% of
+    // the game's rate with 3+ long frames turns it on for 10 s, then it is tried off again. N64_SPIN_BEHIND=0: as before.
+    const bool spinBehindRule = !(getenv("N64_SPIN_BEHIND") && *getenv("N64_SPIN_BEHIND") == '0');
+    int64_t spinHoldUntil = 0;
+    if (spinShortUs) LOGI("GPU wait spin %u us while short of time %s (N64_SPIN_SHORT)", spinShortUs, g_rdpSetSpin ? "ready" : "not in this core");
+    else if (fixedSpin && spinShortEnv > 0) LOGI("GPU wait spin: N64_RDP_WAIT_SPIN_US=%s set, so N64_SPIN_SHORT is off", eFixedSpin);
     // DEV (N64_GPU_COUNTERS=1): Adreno GPU clock and busy % every 5 s, read through a KGSL context of our own
     GpuCounters gpuCounters;
     // Dev (item 31 heat runs): N64_FF_START=1 starts in fast-forward, as if R3 had been pressed
@@ -2216,7 +2368,16 @@ void runLoop() {
                 const double hz = std::min(rn ? 1e9 / (double)rn : 60.0, 62.5);
                 const int k = std::max(1, (int)std::lround(g_av.timing.fps * g_ffSpeedNow.load() / hz));
                 show = ffSinceShown >= k;
-            } else { static const long gapUs = getenv("N64_FF_GAP_US") ? atol(getenv("N64_FF_GAP_US")) : 16000; show = now - ffLastShown >= std::chrono::microseconds(gapUs); }
+            } else {
+                // The gap is a panel frame (60 Hz) less half a paced frame, so the frame that lands near 16.7 ms is shown even
+                // when the paced sleep wakes a little late. A flat 16.0 ms left 0.67 ms at 2x (frames 8.33 ms apart): on the
+                // Thor, as the clocks settled, a third or fourth frame went by and frames were held 25-33 ms. Dev:
+                // N64_FF_GAP_US=<us> sets a fixed gap as before.
+                static const long fixedUs = getenv("N64_FF_GAP_US") ? atol(getenv("N64_FF_GAP_US")) : -1;
+                const double frameUs = 1e6 / (g_av.timing.fps * std::max(1.0f, (float)g_ffSpeedNow.load()));
+                const long gapUs = fixedUs >= 0 ? fixedUs : std::max(8000L, (long)(1e6 / 60.0 - frameUs / 2));
+                show = now - ffLastShown >= std::chrono::microseconds(gapUs);
+            }
             if (ffDueOn && g_vulkan) { show = show || ffDue; ffDue = show; ffFrameAt = now; } // the slot is timed from frame starts
             if (show && !(ffDueOn && g_vulkan)) {
                 if (ffShown++ > 0) {
@@ -2247,6 +2408,7 @@ void runLoop() {
             g_audio.setPanelRefreshNs(g_vulkan ? g_vk.refreshNs() : 0);
             g_audio.setDisplayPaces(g_vulkan && g_vk.timedPacing());
             if (!slow) { hitch::Span span(hitch::PACE); g_audio.waitForRoom(); }
+            else g_audio.keepAlive(); // settings audit 2026-12-10 (A1): a lost stream reopens in slow motion too
             if (g_audioStatusCb) g_audioStatusCb(!slow, g_audio.occupancyPct(), !slow && g_audio.ranDrySinceLastAsked());
             double aw = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             g_statAudioWaitMs += aw;
@@ -2266,6 +2428,8 @@ void runLoop() {
                 LOGI("resume: first frame waited %.1f ms for audio, %.1f ms for the speed cap, %.1f ms of sound queued",
                      aw, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count(), g_audio.fillMs());
             }
+        } else if (!g_bench && !g_paused) {
+            g_audio.keepAlive(); // fast-forward, rewind: no wait, but a lost stream still reopens (settings audit 2026-12-10, A1)
         }
         // Dev (2026-12-06, queue 60 Hz lag ideas (b) / (4), DuckStation's pre-frame sleep): N64_FRAME_DELAY=<ms> sleeps
         // that long after the frame's pacing and before it runs, so the game reads its input later and the picture still
@@ -2317,6 +2481,39 @@ void runLoop() {
                 const double fenceInRunMs = (g_vk.fenceWaitNs() - fenceNsBefore) / 1e6; // the core's wait_sync_index
                 if (pinShort && !ff && std::chrono::duration<double, std::milli>(t3 - t1).count() - presentInRunMs >
                                             0.85e3 / g_av.timing.fps) ++pinLong;
+                if (spinShortUs && g_rdpSetSpin) {
+                    if (!ff && std::chrono::duration<double, std::milli>(t3 - t1).count() - presentInRunMs > 0.85e3 / g_av.timing.fps) ++spinLong;
+                    ++spinFrames;
+                    const int64_t nowMs = steadyMs();
+                    if (nowMs - spinCheckAt >= 1000) {
+                        const int64_t windowMs = nowMs - spinCheckAt;
+                        spinCheckAt = nowMs;
+                        double gpuPct = -1;
+                        if (spinGpuPct > 0 && g_rdpGpuNs) {
+                            const uint64_t n = g_rdpGpuNs(), d = n >= spinGpuNsBefore ? n - spinGpuNsBefore : 0;
+                            if (spinGpuNsBefore && spinFrames > 0 && d > 0) gpuPct = 100.0 * (d / 1e6 / spinFrames) / (1e3 / g_av.timing.fps);
+                            spinGpuNsBefore = n;
+                        }
+                        spinGpuBound = gpuPct >= spinGpuPct;
+                        // a window much over a second had a pause or a load in it: its rate says nothing
+                        const bool behind = windowMs <= 1500 && spinFrames < 0.97 * g_av.timing.fps * windowMs / 1000.0;
+                        if (spinLong >= 3 && !spinGpuBound && (behind || !spinBehindRule)) spinHoldUntil = nowMs + (spinBehindRule ? 10000 : 0);
+                        const bool want = g_bench || ff || (spinBehindRule ? nowMs < spinHoldUntil : spinLong >= 3 && !spinGpuBound);
+                        if (want != spinOn || spinChanges == 0) {
+                            g_rdpSetSpin(want ? spinShortUs : 0);
+                            if (++spinChanges <= 20 || spinChanges % 100 == 0)
+                                LOGI("GPU wait spin %s: %d long frames, %d run in the last second%s%s (%d changes)", want ? "on" : "off", spinLong,
+                                     spinFrames, g_bench ? ", uncapped" : ff ? ", fast-forward" : "",
+                                     spinLong >= 3 && spinGpuBound ? ", the GPU's drawing fills them" : "", spinChanges);
+                            spinOn = want;
+                        }
+                        if (spinGpuBound && spinLong >= 3) {
+                            static int64_t boundLogAt = 0;
+                            if (nowMs - boundLogAt >= 10000) { boundLogAt = nowMs; LOGI("GPU wait spin held off: GPU drew %.0f%% of the frame", gpuPct); }
+                        }
+                        spinLong = 0; spinFrames = 0;
+                    }
+                }
                 if (pinShort && g_rdpWaits) {
                     const int64_t nowMs = steadyMs();
                     if (nowMs - pinCheckAt >= 1000) {
@@ -3004,6 +3201,7 @@ JNIEXPORT jboolean JNICALL JNI(loadCore)(JNIEnv* env, jobject, jstring path, jst
     g_rdpCompiling = reinterpret_cast<uint64_t (*)()>(dlsym(core.handle, "joey64_rdp_compiling"));
     g_rdpPrepare = reinterpret_cast<uint64_t (*)()>(dlsym(core.handle, "joey64_rdp_prepare"));
     g_rdpPrepareSkip = reinterpret_cast<void (*)()>(dlsym(core.handle, "joey64_rdp_prepare_skip"));
+    g_rdpSetSpin = reinterpret_cast<void (*)(unsigned)>(dlsym(core.handle, "joey64_rdp_set_wait_spin_us"));
     vruAttach(core.handle, g_systemDir.c_str());   // Voice Recognition Unit (Hey You, Pikachu!): the core's VRU calls come to vru.cpp
     { std::atomic<int>* v = Display::viTrim(); for (int i = 0; i < 4; ++i) v[i] = 0; }
 
@@ -3068,10 +3266,21 @@ JNIEXPORT void JNICALL JNI(setDisplay)(JNIEnv*, jobject, jint aspW, jint aspH, j
     o.aspW = aspW; o.aspH = aspH; o.integer = integer; o.bfi = bfi;
 }
 
-// Settings › Video › Crop edges: lines of the N64's 240 off every edge, 0 off (display_opts.h cropOf).
-JNIEXPORT void JNICALL JNI(setCrop)(JNIEnv*, jobject, jint lines) {
+// Settings › Video › Crop edges: tenths of a line of the N64's 240 off every edge, 0 off (display_opts.h cutOf).
+// Clears a game's own edges; keeps the zoom.
+JNIEXPORT void JNICALL JNI(setCrop)(JNIEnv*, jobject, jint tenths) {
     const int none[4] = {};
-    Display::opts().cropWord.store(Display::Opts::cropPack(std::max(0, std::min(64, (int)lines)), none), std::memory_order_release);
+    auto& o = Display::opts();
+    o.cropWord.store(Display::Opts::cropPack(std::max(0, std::min(640, (int)tenths)), none, o.cropNow().zoom), std::memory_order_release);
+}
+
+// Crop edges › Zoom: the picture this many percent bigger, only what runs off the window cut (100 off, up to 150;
+// display_opts.h zoomCut), or below 100 (down to 70) smaller with a border all round (fitWhole). Away from 100 it is used
+// instead of the crop and the edges, which it keeps for when it goes back.
+JNIEXPORT void JNICALL JNI(setZoom)(JNIEnv*, jobject, jint percent) {
+    auto& o = Display::opts();
+    const Display::Opts::Crop c = o.cropNow();
+    o.cropWord.store(Display::Opts::cropPack(c.tenths, c.edges, std::max(70, std::min(150, (int)percent))), std::memory_order_release);
 }
 
 // A game's own crop for each edge (display_opts.h edges): left, top, right, bottom in tenths of a line of 240; all 0
@@ -3081,7 +3290,8 @@ JNIEXPORT void JNICALL JNI(setCropEdges)(JNIEnv*, jobject, jint l, jint t, jint 
     const jint v[4] = {l, t, r, b};
     int e[4];
     for (int i = 0; i < 4; ++i) e[i] = std::max(0, std::min(640, (int)v[i]));
-    o.cropWord.store(Display::Opts::cropPack(o.cropNow().lines, e), std::memory_order_release); // keeps setCrop's lines
+    const Display::Opts::Crop c = o.cropNow();
+    o.cropWord.store(Display::Opts::cropPack(c.tenths, e, c.zoom), std::memory_order_release); // keeps setCrop's amount and the zoom
 }
 
 // Crop edges › Trim the game's border: off shows the border the game leaves around its picture (display_opts.h cutOf).
@@ -3107,6 +3317,11 @@ JNIEXPORT jintArray JNICALL JNI(viTrim)(JNIEnv* env, jobject) {
     jintArray a = env->NewIntArray(4);
     if (a) env->SetIntArrayRegion(a, 0, 4, t);
     return a;
+}
+
+// Android's compositor deadline in microseconds (MainActivity's PaceDeadline; 0 not known), for N64_PACE_DEADLINE=1.
+JNIEXPORT void JNICALL JNI(setPaceDeadline)(JNIEnv*, jobject, jint us) {
+    g_vk.setPaceDeadlineUs(std::max(0, (int)us));
 }
 
 // A panel down the right over the paused game: per mille of the window's width it covers, 0 none (display_opts.h fit).
@@ -3368,9 +3583,26 @@ JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstr
     if (!disk) { const std::string fix = applyCartFix(buf, cartUndo); if (!fix.empty()) LOGI("%s", fix.c_str()); }
     auto idIn = [&](auto& list) { return std::any_of(std::begin(list), std::end(list), [&](const char* g) { return id.compare(0, 3, g) == 0; }); };
     g_ffKeepSync = idIn(kSyncRdpGames);
+    // Per-GPU additions (GpuRules' N64_SYNC_GAMES: 3-character game ids, comma-separated; Mali: NPD, faster on smart sync
+    // than async there). Not kept in fast-forward: these games play right async.
+    const bool gpuSync = [&]() {
+        const char* e = getenv("N64_SYNC_GAMES");
+        if (!e || id.size() < 3) return false;
+        const std::string list(e);
+        for (size_t p = 0; p < list.size();) {
+            size_t q = list.find(',', p);
+            if (q == std::string::npos) q = list.size();
+            if (q - p == 3 && list.compare(p, 3, id, 0, 3) == 0) return true;
+            p = q + 1;
+        }
+        return false;
+    }();
     auto syncOpt = g_optionOverrides.find("mupen64plus-parallel-rdp-synchronous");
     if (syncOpt != g_optionOverrides.end()) g_rdpSync = syncOpt->second == "True";
-    else g_rdpSync = idIn(kSyncRdpGames);
+    else {
+        g_rdpSync = idIn(kSyncRdpGames) || gpuSync;
+        if (gpuSync && !idIn(kSyncRdpGames)) LOGI("parallel-RDP synchronous for this game on this GPU (N64_SYNC_GAMES)");
+    }
     g_optionOverrides["mupen64plus-parallel-rdp-synchronous"] = g_rdpSync ? "True" : "False";
     g_optionsDirty = true;
     // Cruis'n USA's own page-level smart sync rule (kPageSmartGames, 2026-11-13) is gone: the core's precise mode no
@@ -3382,7 +3614,11 @@ JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstr
     // parallel). GLideN64 keeps HLE.
     static const char* const kCxd4RspGames[] = {"NGX", "NWO", "NR3"};
     auto rsp = g_optionOverrides.find("mupen64plus-rsp-plugin");
-    if (idIn(kCxd4RspGames) && rsp != g_optionOverrides.end() && rsp->second == "parallel") {
+    // N64_RSP_KEEP_PARALLEL=1 (dev, 2026-12-14): leave parallel-RSP on for these games (it draws them right on Mali, 
+    // 2026-12-09), for A/B runs against cxd4.
+    const char* keepPar = getenv("N64_RSP_KEEP_PARALLEL");
+    if (idIn(kCxd4RspGames) && keepPar && keepPar[0] == '1') LOGI("RSP: parallel-RSP kept (N64_RSP_KEEP_PARALLEL=1)");
+    else if (idIn(kCxd4RspGames) && rsp != g_optionOverrides.end() && rsp->second == "parallel") {
         rsp->second = "cxd4";
         LOGI("RSP: cxd4 for this game (parallel-RSP draws nothing)");
     }
@@ -3629,7 +3865,7 @@ JNIEXPORT jintArray JNICALL JNI(pictureRect)(JNIEnv* env, jobject, jint winW, ji
     if (trim && env->GetArrayLength(trim) >= 4) env->GetIntArrayRegion(trim, 0, 4, given);
     Display::Cut c;
     if (winW > 0 && winH > 0 && imgW > 0 && imgH > 0) {
-        bool crop = Display::cutOf(imgW, imgH, c, given);
+        bool crop = Display::cutOf(imgW, imgH, c, given, winW, winH);
         double shape = crop ? Display::cutShape(imgW, imgH, c, given) : 1.0;
         Display::fit(winW, winH, imgW - c.l - c.r, imgH - c.t - c.b, x, y, w, h, shape);
     }

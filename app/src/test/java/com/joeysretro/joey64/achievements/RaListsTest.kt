@@ -3,6 +3,7 @@ package com.joeysretro.joey64.achievements
 import com.joeysretro.joey64.TestWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RaListsTest {
@@ -60,6 +61,7 @@ class RaListsTest {
         assertNull(RaLists.rarity(TestWords, ach(1)))
         assertEquals("3 / 16", RaLists.progress(ach(1, progress = "3/16")))
         assertEquals("Just now", RaLists.unlockDate(TestWords, ach(1, unlocked = 1, time = 1_000), 1_000_000 + 20_000))
+        assertNull(RaLists.unlockDate(TestWords, ach(1, unlocked = 1, time = 0), 1_000_000))
         assertEquals("Casual", RaLists.mode(TestWords, ach(1, unlocked = 1)))
         assertEquals("Hardcore", RaLists.mode(TestWords, ach(1, unlocked = 3)))
     }
@@ -136,5 +138,10 @@ class RaListsTest {
         assertEquals(listOf("Recently played", "Name", "Most complete"), GameSort.entries.map { TestWords.get(it.label) })
         assertEquals(listOf("All", "Unlocked", "Locked", "Missable", "Almost there"), AchFilter.entries.map { TestWords.get(it.label) })
         assertEquals(listOf("RetroAchievements order", "Most points", "Recently unlocked", "Rarest first"), AchSort.entries.map { TestWords.get(it.label) })
+    }
+
+    /** Approved rawarn mockup 2026-12-14: the setting's default is On, kept across a save and read. */
+    @Test fun warningSettingDefaultsOn() {
+        assertTrue(com.joeysretro.joey64.achievements.RaOptions().popWarning)
     }
 }

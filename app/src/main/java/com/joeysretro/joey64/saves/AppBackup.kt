@@ -33,10 +33,13 @@ enum class BackupChoice(@StringRes val label: Int, @StringRes val detail: Int, v
 }
 
 /** A backup's `joey64-backup.json`: when it was made and what's in it. */
-data class BackupInfo(val madeAt: Long, val parts: Set<BackupPart>, val saves: Int, val states: Int, val screenshots: Int) {
+data class BackupInfo(val madeAt: Long, val parts: Set<BackupPart>, val saves: Int, val states: Int, val screenshots: Int,
+                      /** The device model it was made on ([AppBackup.deviceModel]; settings audit 2026-12-10, C4), null in older ones. */
+                      val model: String? = null) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("version", 1); put("made_at", madeAt); put("parts", JSONArray(parts.map { it.name }))
         put("saves", saves); put("states", states); put("screenshots", screenshots)
+        model?.let { put("model", it) }
     }
 
     companion object {
@@ -44,6 +47,7 @@ data class BackupInfo(val madeAt: Long, val parts: Set<BackupPart>, val saves: I
             madeAt = o.optLong("made_at"),
             parts = o.optJSONArray("parts")?.let { a -> (0 until a.length()).mapNotNull { i -> BackupPart.entries.firstOrNull { it.name == a.optString(i) } }.toSet() } ?: emptySet(),
             saves = o.optInt("saves"), states = o.optInt("states"), screenshots = o.optInt("screenshots"),
+            model = o.optString("model").takeIf { it.isNotEmpty() },
         )
     }
 }
@@ -85,9 +89,28 @@ object AppBackup {
     private val PREFS = listOf("ra_settings", "states")
     private val NAME_OK = Regex("""[^/\\]+""")
 
+    /** This device's model, as backups record it: "AYN Odin2 Portal". */
+    fun deviceModel(): String = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+
+    /** Controls files that belong to the device's built-in pad when carried to another model (C4, [ControlsCarry]). */
+    private const val CONTROLS_ALL = "controls/all.json"
+    private const val CONTROLS_SEEN = "controls/seen.txt"
+    private const val CONTROLS_TOGGLE = "controls/toggleface.done"
+    private const val CONTROLS_GAMES = "controls/games/"
+
     /** "Joey64 backup 2026-11-07 1530.zip". */
     fun fileName(now: Long = System.currentTimeMillis()) =
         "Joey64 backup " + java.text.SimpleDateFormat("yyyy-MM-dd HHmm", java.util.Locale.US).format(java.util.Date(now)) + ".zip"
+
+    /** The Transfer Pak's Game Boy copies in [data]'s saves/transferpak/ (GameBoyFiles.COPY_DIR), as paths. */
+    internal fun gbCopies(data: FileSpace): List<List<String>> {
+        val dir = listOf(DataKind.Saves.dir, com.joeysretro.joey64.controls.GameBoyFiles.COPY_DIR)
+        return data.list(dir).filter { !it.isDir && (it.name.endsWith(".srm") || it.name == com.joeysretro.joey64.controls.GameBoyFiles.PORTS) }.map { dir + it.name }
+    }
+
+    /** A backup entry's path segments ("data", "saves", "transferpak", "<game>.srm") that is a Game Boy copy. */
+    internal fun isGbCopy(seg: List<String>) = seg.size == 4 && seg[0] == "data" && seg[1] == DataKind.Saves.dir &&
+        seg[2] == com.joeysretro.joey64.controls.GameBoyFiles.COPY_DIR && (seg[3].endsWith(".srm") || seg[3] == com.joeysretro.joey64.controls.GameBoyFiles.PORTS)
 
     /**
      * Writes the backup to [out]; [onFile] counts files done. The number of files written. Every
@@ -106,7 +129,7 @@ object AppBackup {
         val info = BackupInfo(madeAt, parts,
             saves = saveFiles[DataKind.Saves]?.count { it.name.endsWith(".srm") } ?: 0,
             states = saveFiles[DataKind.States]?.count { !it.name.endsWith(".png") && !it.name.endsWith(".old") } ?: 0,
-            screenshots = shots.size)
+            screenshots = shots.size, model = deviceModel())
         ZipOutputStream(out.buffered()).use { zip ->
             zip.setLevel(1)
             fun entry(name: String) = ZipEntry(name).apply { time = madeAt }
@@ -117,6 +140,8 @@ object AppBackup {
             }
             put(MANIFEST, info.toJson().toString(1).toByteArray())
             for ((k, files) in saveFiles) for (f in files) putStream("data/${k.dir}/${f.name}", data.openRead(listOf(k.dir, f.name)))
+            // The Transfer Pak's Game Boy copies, in their own folder in saves/ (GameBoyFiles.COPY_DIR).
+            if (BackupPart.Saves in parts) for (path in gbCopies(data)) putStream("data/" + path.joinToString("/"), data.openRead(path))
             for (f in shots) putStream("data/${DataKind.Screenshots.dir}/${f.name}", data.openRead(listOf(DataKind.Screenshots.dir, f.name)))
             if (BackupPart.Settings in parts) {
                 for (dir in SETTINGS_DIRS) {
@@ -126,7 +151,13 @@ object AppBackup {
                         .onEnter { d -> settingsFile("$dir/" + d.relativeTo(root).invariantSeparatorsPath) || d == root }
                         .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
                             settingsFile("$dir/" + it.relativeTo(root).invariantSeparatorsPath) }
-                        .forEach { f -> putStream("files/$dir/" + f.relativeTo(root).invariantSeparatorsPath, f.inputStream()) }
+                        .forEach { f ->
+                            val rel = "$dir/" + f.relativeTo(root).invariantSeparatorsPath
+                            // seen.txt whole: restored to the same model, a built-in pad set to None stays seen (left out, its first
+                            // press after a restore could give it a free player); on another model it's joined with that device's
+                            // (carryControls), where this device's built-in pads never take a player anyway.
+                            putStream("files/$rel", f.inputStream())
+                        }
                 }
                 if (withCheats) for (f in kindFiles(DataKind.Cheats)) putStream("data/${DataKind.Cheats.dir}/${f.name}", data.openRead(listOf(DataKind.Cheats.dir, f.name)))
                 for (p in PREFS) put("prefs/$p.json", prefsToJson(context.getSharedPreferences(p, Context.MODE_PRIVATE).all).toString(1).toByteArray())
@@ -140,6 +171,8 @@ object AppBackup {
                     put("library_betas", s.betas.name)
                     put("library_cover_size", s.coverSize.name); put("library_names", s.names.name)
                     put("library_name_style", s.nameStyle.name); put("library_tidy_names", s.tidyNames); put("library_look_for", s.lookFor.name)
+                    putCarried(this, Carried(com.joeysretro.joey64.launcher.text.AppLanguage.chosen(context),
+                        context.getSharedPreferences(NETPLAY_PREFS, Context.MODE_PRIVATE).getString(NETPLAY_NAME, null) ?: ""))
                 }.toString(1).toByteArray())
                 put("library.json", LibraryDb.get(context).exportLists().toString().toByteArray())
             }
@@ -176,8 +209,12 @@ object AppBackup {
     } catch (e: Exception) { JLog.e(TAG, "not a backup: $e"); null }
 
     /** Brings back [parts] of the backup in [input]. The number of files written. */
-    suspend fun restore(context: Context, data: FileSpace, parts: Set<BackupPart>, input: InputStream, onFile: (Int) -> Unit = {}): Int {
+    suspend fun restore(context: Context, data: FileSpace, parts: Set<BackupPart>, input: InputStream, onFile: (Int) -> Unit = {},
+                        here: String = deviceModel()): Int {
         var n = 0
+        // Another model (C4): the controls that follow the built-in pad are merged after the loop, not written over.
+        var otherModel = false
+        val heldControls = HashMap<String, ByteArray>()
         var launcher: JSONObject? = null
         var library: JSONObject? = null
         ZipInputStream(input.buffered()).use { zip ->
@@ -187,6 +224,30 @@ object AppBackup {
                 val seg = name.split('/')
                 if (!e.isDirectory && seg.all { NAME_OK.matches(it) && it != ".." && it != "." }) {
                     when {
+                        name == MANIFEST -> {
+                            val from = BackupInfo.fromJson(JSONObject(zip.readBytes().decodeToString())).model
+                            otherModel = com.joeysretro.joey64.controls.ControlsCarry.otherModel(from, here)
+                            if (otherModel) JLog.i(TAG, "made on another model: this device's built-in controls stay")
+                        }
+                        otherModel && BackupPart.Settings in parts && seg.size >= 3 && seg[0] == "files" &&
+                            seg.drop(1).joinToString("/").let { it == CONTROLS_ALL || it == CONTROLS_SEEN || it == CONTROLS_TOGGLE ||
+                                (it.startsWith(CONTROLS_GAMES) && seg.size == 4) } -> {
+                            heldControls[seg.drop(1).joinToString("/")] = zip.readBytes()
+                        }
+                        // The Transfer Pak's Game Boy copies (data/saves/transferpak/<game>.srm).
+                        isGbCopy(seg) -> {
+                            if (BackupPart.Saves in parts && seg[3] == com.joeysretro.joey64.controls.GameBoyFiles.PORTS) {
+                                // The copy names: merged so the backup's win over newer lines here (GameBoyFiles.restorePorts).
+                                if (!com.joeysretro.joey64.controls.GameBoyFiles.restorePorts(File(context.filesDir, "saves"), data, zip.readBytes().decodeToString()))
+                                    throw IOException("can't restore $name")
+                                onFile(++n)
+                            } else if (BackupPart.Saves in parts) {
+                                if (!FileCopy.writeChecked(zip, data, seg.drop(1))) throw IOException("can't restore $name")
+                                // Its note goes: the next start keeps the restored copy as that start's pick's (GameBoyFiles.saveCopy).
+                                if (seg[3].endsWith(".srm")) File(context.filesDir, "transferpak/gb/${seg[3].removeSuffix(".srm")}.source").delete()
+                                onFile(++n)
+                            }
+                        }
                         seg.size == 3 && seg[0] == "data" -> {
                             val kind = DataKind.entries.firstOrNull { it.dir == seg[1] }
                             val part = when (kind) {
@@ -221,6 +282,7 @@ object AppBackup {
                 e = zip.nextEntry
             }
         }
+        if (heldControls.isNotEmpty()) n += carryControls(context.filesDir, heldControls)
         if (BackupPart.Settings in parts) {
             com.joeysretro.joey64.achievements.RaSettings.reload(context)
             launcher?.let { l ->
@@ -242,12 +304,69 @@ object AppBackup {
                 com.joeysretro.joey64.launcher.library.NameStyle.entries.firstOrNull { it.name == l.optString("library_name_style") }?.let { store.setNameStyle(it) }
                 if (l.has("library_tidy_names")) store.setTidyNames(l.optBoolean("library_tidy_names"))
                 com.joeysretro.joey64.launcher.library.LookFor.entries.firstOrNull { it.name == l.optString("library_look_for") }?.let { store.setLookFor(it) }
+                // Language and Netplay › Your name (L1b); an older copy without them leaves this device's as they are.
+                val c = carried(l)
+                c.netName?.let { n ->
+                    context.getSharedPreferences(NETPLAY_PREFS, Context.MODE_PRIVATE).edit().apply { if (n.isBlank()) remove(NETPLAY_NAME) else putString(NETPLAY_NAME, n.take(16)) }.commit()
+                }
+                c.language?.let { com.joeysretro.joey64.launcher.text.AppLanguage.restore(context, it) }
             }
             library?.let { LibraryDb.get(context).importLists(it) }
         }
         JLog.i(TAG, "backup restored: $n files, parts $parts")
         return n
     }
+
+    /**
+     * Controls from another model (C4): all.json and each game's own merged slot by slot ([com.joeysretro.joey64.controls.ControlsCarry]),
+     * seen.txt joined, toggleface.done left as this device has it. The number of files written.
+     */
+    internal fun carryControls(files: File, held: Map<String, ByteArray>): Int {
+        val carry = com.joeysretro.joey64.controls.ControlsCarry
+        fun local(rel: String) = File(files, rel).takeIf { it.isFile }
+        fun json(b: ByteArray?) = b?.let { runCatching { JSONObject(it.decodeToString()) }.getOrNull() }
+        fun put(rel: String, bytes: ByteArray) {
+            val f = File(files, rel); f.parentFile?.mkdirs()
+            val part = File(f.parentFile, f.name + ".part")
+            part.writeBytes(bytes)
+            if (!part.renameTo(f)) { f.delete(); if (!part.renameTo(f)) throw IOException("can't put $rel in place") }
+        }
+        var n = 0
+        val localAll = json(local(CONTROLS_ALL)?.readBytes())
+        val inAll = json(held[CONTROLS_ALL])
+        val kept = if (inAll != null) carry.keptSlots(localAll, inAll) else (0 until 4).filter { s ->
+            localAll?.optJSONArray("players")?.optJSONObject(s)?.optJSONObject("device")?.optString("kind") == "builtin" }.toSet()
+        val mergedAll = inAll?.let { carry.mergeAll(localAll, it, kept) } ?: localAll ?: com.joeysretro.joey64.controls.ControlsSet.defaults().toJson()
+        if (inAll != null) { put(CONTROLS_ALL, mergedAll.toString().toByteArray()); n++ }
+        for ((rel, bytes) in held) {
+            if (!rel.startsWith(CONTROLS_GAMES)) continue
+            val inGame = json(bytes) ?: continue
+            put(rel, carry.mergeGame(json(local(rel)?.readBytes()), inGame, mergedAll, kept).toString().toByteArray()); n++
+        }
+        held[CONTROLS_SEEN]?.let { b ->
+            val merged = carry.mergeSeen(local(CONTROLS_SEEN)?.readLines().orEmpty(), b.decodeToString().lines())
+            put(CONTROLS_SEEN, merged.joinToString("") { it + "\n" }.toByteArray()); n++
+        }
+        JLog.i(TAG, "controls from another model: slots ${kept.map { it + 1 }} kept this device's built-in setup")
+        return n
+    }
+
+    /**
+     * Settings that travel in launcher.json besides SettingsStore's (settings audit 2026-12-10, L1b): Language ("" = Match
+     * system) and Netplay › Your name ("" = none, the default name). Send reports and Ask for save states stay per device.
+     * Null: the copy doesn't have it (made before), so this device's stays.
+     */
+    data class Carried(val language: String?, val netName: String?)
+    private const val NETPLAY_PREFS = "netplay"
+    private const val NETPLAY_NAME = "name"
+    internal fun putCarried(o: JSONObject, c: Carried) {
+        c.language?.let { o.put("language", it) }
+        c.netName?.let { o.put("netplay_name", it) }
+    }
+    internal fun carried(o: JSONObject) = Carried(
+        language = if (o.has("language")) o.optString("language") else null,
+        netName = if (o.has("netplay_name")) o.optString("netplay_name") else null,
+    )
 
     internal fun prefsToJson(all: Map<String, *>): JSONObject = JSONObject().apply {
         for ((k, v) in all) {

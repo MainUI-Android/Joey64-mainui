@@ -176,6 +176,7 @@
     <string name="game_options_show_again">再次显示</string>
     <string name="game_options_hide">隐藏游戏</string>
     <string name="game_options_versions">版本</string>
+    <string name="game_versions_has_achievements">支持成就</string>
     <string name="game_options_versions_note">磁贴将运行勾选的版本，各版本单独保留存档。</string>
     <string name="game_options_played">上次游玩：%1$s</string>
     <string name="game_options_new_collection_note">%1$s 将放入其中。</string>
@@ -266,7 +267,6 @@
     <string name="onscreen_section_stats">性能信息</string>
     <string name="onscreen_section_popups">弹窗</string>
     <string name="onscreen_row_stats">性能统计</string>
-    <string name="onscreen_row_layout">布局</string>
     <string name="onscreen_row_graph">图表</string>
     <string name="onscreen_row_position">位置</string>
     <string name="onscreen_row_size">大小</string>
@@ -297,6 +297,19 @@
     <string name="saves_row_import_fz">从 M64Plus FZ 导入</string>
     <string name="saves_row_data_folder">数据文件夹</string>
     <string name="saves_row_recovery">恢复用即时存档</string>
+    <string name="saves_section_states">即时存档</string>
+    <string name="saves_row_increment">自动递增即时存档槽位</string>
+    <string name="saves_row_increment_keep">保留的即时存档数</string>
+    <string name="saves_increment_off_help">关：即时存档快捷键会覆盖当前使用的槽位。开：每次存档写入新槽位，保留更早的存档。</string>
+    <string name="saves_increment_on_help">开：每次即时存档写入最新槽位之后的新槽位，超过 10 继续递增。关：即时存档快捷键会覆盖当前使用的槽位。</string>
+    <string name="saves_increment_keep_help">保留多少个已保存的槽位。超出后，新建存档时会删除最旧的。设为 0 则全部保留。</string>
+    <string name="saves_increment_keep_off">请先开启“自动递增即时存档槽位”后再使用。</string>
+    <string name="saves_increment_keep_n_help">%1$d。超过 %1$d 个时，新建存档会删除最旧的即时存档。</string>
+    <string name="saves_increment_unlimited">0 · 不限制</string>
+    <string name="saves_increment_keep_sub">需开启“自动递增即时存档槽位”。</string>
+    <string name="saves_increment_keep_note_all">设为 0 则全部保留。</string>
+    <string name="saves_increment_keep_note_n">设为 0 则全部保留。超过 %1$d 个时，新建存档会删除最旧的即时存档。</string>
+    <string name="hint_by_ten">每次 ±10</string>
     <string name="library_tab_section_show">显示</string>
     <string name="library_tab_section_covers">封面</string>
     <string name="library_tab_section_games">游戏</string>
@@ -336,6 +349,9 @@
     <string name="ra_row_challenge">挑战徽章</string>
     <string name="ra_row_leaderboards">排行榜</string>
     <string name="ra_row_start_summary">游戏启动摘要</string>
+    <string name="ra_row_warning">未知模拟器警告</string>
+    <string name="ra_help_warning_on">RetroAchievements 在尚未识别 Joey64 时会加上此警告。开：游戏启动时弹出。关：不弹窗、不播放提示音。</string>
+    <string name="ra_help_warning_off">关：游戏启动时不弹出警告，成就相关页面也不再显示。</string>
     <string name="ra_row_popup_place">弹窗位置</string>
     <string name="ra_row_badge_place">徽章位置</string>
     <string name="ra_row_stay">弹窗停留时间</string>
@@ -532,8 +548,8 @@
     <string name="crop_trim_help">自动裁去部分游戏在画面周围留下的黑边（如《班卓熊大冒险》），让画面铺满屏幕，且不会损失任何游戏内容。</string>
     <string name="crop_trim_detail">去除部分游戏画面周围留下的黑边</string>
     <string name="crop_exact">精确数值</string>
-    <string name="crop_exact_help">在 240 行中按 2 行步进自定义 0 到 32 行裁切量，适合需要精细微调的游戏。</string>
-    <string name="crop_exact_detail">每次步进 2 行，最高 32 行</string>
+    <string name="crop_exact_help" formatted="false">画面的 0% 到 15% 之间任意数值，以 1% 为步进，适合需要中间值的游戏。</string>
+    <string name="crop_exact_detail" formatted="false">以 1% 为步进，最多 15%</string>
     <string name="crop_off_help">显示游戏输出的完整画面。</string>
     <string name="crop_4_help">从四边各裁去 4 行（共 240 行），适合细黑边。</string>
     <string name="crop_8_help">从四边各裁去 8 行，对应多数游戏的黑边宽度；紧贴边缘的 HUD 可能会裁掉几像素。</string>
@@ -697,7 +713,6 @@
     <string name="video_global_is">全局设置为「%1$s」。</string>
     <string name="video_global_is_trim">全局设置为「%1$s」，边缘修剪为「%2$s」。</string>
     <string name="video_y_puts_back">按 Y 恢复全局设置。</string>
-    <string name="video_res_runs_2x">%1$s 在此设备上将以 2x 分辨率运行。</string>
     <string name="video_res_slang_native">%1$s 开启 %2$s 时，游戏将以原生（1x）分辨率渲染：该着色器要求使用游戏原始大小。</string>
     <string name="video_already_added">已添加</string>
     <string name="video_added_by_you">由你添加</string>
@@ -923,6 +938,7 @@
     <string name="emulation_same_for_all_help">所有游戏共用此设置。请在上方选择全局设置后更改。</string>
     <string name="emulation_pak_all_help">默认在所有游戏中开启。要单独关闭，请在上方选择对应游戏。</string>
     <string name="emulation_pak_needed_help">此游戏需要内存扩展卡，因此始终开启。</string>
+    <string name="emulation_pak_next_fresh">下次重新开始游戏时生效。</string>
     <string name="emulation_overclock_hardcore_help">%1$s 硬核模式下始终以“正常”运行。\n\n请在“设置 › RetroAchievements”中关闭硬核模式后再更改。</string>
     <string name="emulation_changed_for_game">此游戏使用自定义设置。全局值为 %1$s。</string>
     <string name="emulation_sentence">%1$s。</string>
@@ -956,14 +972,38 @@
     <string name="emulation_expansion_pak_help">提供额外的 4 MB 内存。关闭后可能提升少数游戏的速度。</string>
     <string name="emulation_thermal_help">设备发热时降低快进速度。</string>
     <string name="emulation_run_ahead_help">在后台预先运行游戏帧，让按键反馈更早出现在屏幕上。预运行的帧数越多，对设备性能的要求越高。超过游戏本身的延迟可能导致画面跳动。联机房间中关闭。</string>
-    <string name="emulation_frame_skip_help">游戏无法全速运行时跳过部分画面的绘制，以保持游戏和声音的速度。画面会变得不那么流畅。</string>
+    <string name="emulation_frame_skip_help">游戏无法全速运行时跳过部分画面的绘制，以保持游戏和声音的速度。画面会变得不那么流畅。仅在 parallel-RDP 中有效。</string>
     <string name="emulation_row_vi_refresh">VI 刷新率</string>
     <string name="emulation_auto_in_hardcore">硬核模式下为自动</string>
     <string name="emulation_vi_refresh_help">设置 N64 绘制每行画面的耗时。大多数游戏选择“自动”即可；设为 1500 可修复部分 PAL 游戏过场音画不同步的问题（《完美黑暗》《任天堂明星大乱斗》《雷曼 2》《大金刚 64》）。硬核模式下始终使用“自动”。</string>
     <string name="emu_choice_vi_auto_detail">使用核心默认时序</string>
+    <string name="emu_choice_vi_1500">1500</string>
     <string name="emu_choice_vi_1500_detail">修复部分 PAL 游戏过场音画不同步</string>
+    <string name="emu_choice_vi_2200">2200</string>
     <string name="emu_choice_vi_2200_detail">降低刷新速度；适用于运行过快的游戏</string>
     <string name="ingame_restart_row_vi_refresh">VI 刷新率</string>
+    <string name="emulation_row_save_type">存档类型</string>
+    <string name="emulation_save_type_help">卡带上的存档芯片。游戏列表中的所有游戏选择“自动”即可；仅在改版或自制游戏无法存档时更改。</string>
+    <string name="emulation_save_all_help">按游戏设置：请在上方的标签中选择该游戏。</string>
+    <string name="emulation_set_per_game">按游戏设置</string>
+    <string name="emulation_save_note">无论选择哪种类型，此游戏的存档都会保留：改回“自动”即可再次找到。</string>
+    <string name="emulation_save_auto_value">自动 · %1$s</string>
+    <string name="emu_choice_save_auto">自动</string>
+    <string name="emu_choice_save_eeprom4k">EEPROM 4 Kbit</string>
+    <string name="emu_choice_save_eeprom4k_detail">大多数游戏：《超级马力欧64》《马力欧卡丁车64》</string>
+    <string name="emu_choice_save_eeprom16k">EEPROM 16 Kbit</string>
+    <string name="emu_choice_save_eeprom16k_detail">《班卓熊大冒险2》《耀西的故事》、DK64 改版</string>
+    <string name="emu_choice_save_sram">SRAM</string>
+    <string name="emu_choice_save_sram_detail">《塞尔达传说 时之笛》《F-Zero X》</string>
+    <string name="emu_choice_save_flash">FlashRAM</string>
+    <string name="emu_choice_save_flash_detail">《塞尔达传说 姆吉拉的假面》《宝可梦竞技场2》</string>
+    <string name="emu_choice_save_none">无存档芯片</string>
+    <string name="emu_save_auto_list">%1$s，来自游戏列表</string>
+    <string name="emu_save_auto_id">%1$s，来自游戏 ID（%2$s）</string>
+    <string name="emu_save_auto_id_plain">%1$s，来自游戏 ID</string>
+    <string name="emu_save_auto_header">%1$s，来自游戏的文件头</string>
+    <string name="emu_save_auto_default">%1$s，游戏列表外游戏的常用类型</string>
+    <string name="ingame_restart_row_save_type">存档类型</string>
     <string name="emulation_applies_next_start">下次启动游戏时生效。</string>
     <string name="emulation_help_and_applies">%1$s %2$s</string>
     <string name="audio_changed_for_game">此游戏使用自定义设置。全局值为 %1$s。</string>
@@ -982,10 +1022,13 @@
     <plurals name="onscreen_kinds">
         <item quantity="other">%1$d 类</item>
     </plurals>
-    <string name="onscreen_stats_help">可选择关闭、简洁（单行）、完整（全部信息）或自定义（指定项目）。游戏内可用性能信息快捷键切换。</string>
-    <string name="onscreen_layout_help">将性能信息排列在画面一侧或角落。</string>
+    <string name="onscreen_stats_help">可选择关闭、简洁（帧率、VPS 和速度）、完整（性能、本游戏设置和设备）或自定义（指定项目）。游戏内可用性能信息快捷键切换。</string>
     <string name="onscreen_graph_help">选择用折线图或柱状图显示帧耗时。</string>
     <string name="onscreen_position_help">选择性能信息所在的角落。同一角落的弹窗会移到另一侧。</string>
+    <string name="onscreen_row_background">背景</string>
+    <string name="onscreen_background_help">半透明暗色：性能信息显示在半透明深色底上。AMOLED 纯黑：在黑边上为纯黑（该区域屏幕可保持熄灭）；叠在画面上时仍用半透明暗色底。</string>
+    <string name="onscreen_choice_bg_dimmed">半透明暗色</string>
+    <string name="onscreen_choice_bg_black">AMOLED 纯黑</string>
     <string name="onscreen_size_help">设置性能信息的文字大小。</string>
     <string name="onscreen_lines_help">选择自定义模式显示的项目。</string>
     <string name="onscreen_save_states_help">已保存、已读取以及切换槽位时的提示。保存或读取即时存档失败时始终显示。</string>
@@ -1033,7 +1076,7 @@
     <string name="onscreen_cover_driver_found">已找到驱动</string>
     <string name="onscreen_cover_driver_found_eg">“parallel-RDP 运行中 · 使用 Turnip Gen8”</string>
     <string name="onscreen_cover_trying">尝试更快驱动</string>
-    <string name="onscreen_cover_trying_eg">“正尝试更快的驱动 · ARMSX2 Turnip”</string>
+    <string name="onscreen_cover_trying_eg">“正尝试更快的驱动 · Joey64 Turnip”</string>
     <string name="onscreen_cover_faster">已找到更快驱动</string>
     <string name="onscreen_cover_faster_eg">“已找到更快的驱动 · …”</string>
     <string name="onscreen_cover_back">回退至原驱动</string>
@@ -1296,7 +1339,7 @@
     <string name="reports_whats_sent_title">发送内容说明</string>
     <string name="reports_whats_sent_1">"本设备\n  • 厂商、型号、主板与硬件名称、芯片、GPU 及驱动（无 Vulkan GPU 时为 OpenGL 渲染器）、Android 版本\n  • 屏幕尺寸与像素密度\n  • Joey64 与核心版本\n\n每次游玩的游戏\n  • 游戏 ID（ROM 的 MD5）与文件头代码\n  • 渲染器、分辨率及你更改过的设置\n  • 游玩分钟数与平均速度\n  • 结束方式：主动退出、崩溃、无响应或被 Android 关闭\n  • 是否成功启动，以及首帧画面耗时\n  • 卡顿（慢帧）、音频爆音与输入延迟\n  • 设备发热情况，以及性能、风扇和省电模式状态\n  • 所用 CPU 核心与图形时序、屏幕刷新率、开启的金手指数量，以及是否从即时存档启动\n\n联机游戏\n  • 创建或加入房间、玩家人数、输入延迟、网络延迟（ping）、游戏等待的频率与时长、是否发生不同步、中途退出的玩家及房间结束方式。不包含昵称、房间码或网络地址\n\n问题诊断\n  • 当游戏崩溃、卡死、被 Android 关闭或严重卡顿，以及联机游戏时：该次游玩的完整 Joey64 日志（最大约 4 MB），已剔除文件夹路径、名称及外部地址\n"</string>
     <string name="reports_whats_sent_testing">"  • 此测试版会为每次游玩发送上述日志\n"</string>
-    <string name="reports_whats_sent_2">"\n数据导入\n  • 每次从 M64Plus FZ 或 RetroArch 导入：来源应用、文件夹结构、扫描到的游戏/存档/即时存档数量，以及成功复制、保留或失败的数量。不包含任何文件或文件夹名称\n\n游戏库\n  • 每次 Joey64 扫描 ROM 文件夹：扫描到的文件夹、文件与游戏数量，以及被跳过文件的类型（如 .rar 或命名类似 ROM 的 zip）。不包含任何文件或文件夹名称\n\n封面图\n  • 缺少封面或你手动更换过封面的游戏：游戏 ID 与文件名\n\n崩溃报告\n  • 发生位置与报错前几行；若模拟器内核崩溃，则为当时运行的代码位置（仅含库名称）\n\n绝不发送：你的姓名、账号或 RetroAchievements 登录信息、文件夹、ROM、存档及位置信息。服务器仅会查看你的 IP 地址以防止恶意刷量，且仅保留经脱敏处理的部分信息一天。"</string>
+    <string name="reports_whats_sent_2">"\n数据导入\n  • 每次从 M64Plus FZ 或 RetroArch 导入：来源应用、文件夹结构、扫描到的游戏/存档/即时存档数量，以及成功复制、保留或失败的数量。不包含任何文件或文件夹名称\n\n游戏库\n  • 每次 Joey64 扫描 ROM 文件夹：扫描到的文件夹、文件与游戏数量，以及被跳过文件的类型（如 .rar 或命名类似 ROM 的 zip），无法读取的文件还会附上读取错误的类型。不包含任何文件或文件夹名称\n\n封面图\n  • 缺少封面或你手动更换过封面的游戏：游戏 ID 与文件名\n\n崩溃报告\n  • 发生位置与报错前几行；若模拟器内核崩溃，则为当时运行的代码位置（仅含库名称）\n\n绝不发送：你的姓名、账号或 RetroAchievements 登录信息、文件夹、ROM、存档及位置信息。服务器仅会查看你的 IP 地址以防止恶意刷量，且仅保留经脱敏处理的部分信息一天。"</string>
     <string name="reports_title">发送报告</string>
     <string name="reports_subtitle">帮助为各设备匹配最佳驱动与设置、补全缺失封面并修复崩溃问题。</string>
     <string name="reports_off_detail">Joey64 不会发送任何数据。</string>
@@ -1414,7 +1457,8 @@
     <string name="connecting_reset_text">“手柄连接时”和“内置按键”将恢复为“每次询问”和“移至下一空闲玩家”。现有玩家的手柄分配保持不变。</string>
     <string name="connecting_card_title_seen">%1$s 已连接</string>
     <string name="connecting_card_title_new">新手柄：%1$s</string>
-    <string name="connecting_card_not_now_seen">本次暂不使用。</string>
+    <string name="connecting_card_not_now_seen">在重新连接前暂不使用。</string>
+    <string name="connecting_card_not_now_seen_library">保持现状 · 下次连接时再询问</string>
     <string name="connecting_card_not_now_new">暂不使用 · 可在“控制”中设置</string>
     <string name="connecting_card_built_in">内置按键</string>
     <string name="connecting_card_free">空闲</string>
@@ -1506,6 +1550,15 @@
     <string name="controls_dpad_moves_stick">控制摇杆</string>
     <string name="controls_hold_key">按住 %1$s</string>
     <string name="controls_split">分别映射</string>
+    <string name="controls_c_title">C 键</string>
+    <string name="controls_c_sub">由什么触发 C-上、C-下、C-左、C-右。</string>
+    <string name="controls_c_right_detail">默认：其四个方向触发 C 键</string>
+    <string name="controls_c_left_detail">其四个方向触发 C 键</string>
+    <string name="controls_c_split_detail">每个 C 键单独映射一个按键</string>
+    <string name="controls_c_left_ask_title">摇杆已映射到左摇杆</string>
+    <string name="controls_c_left_ask_sub">C 键与 N64 摇杆不能共用同一个摇杆。</string>
+    <string name="controls_c_left_ask_move">将摇杆改到右摇杆</string>
+    <string name="controls_c_left_ask_move_detail">现代射击布局：右摇杆瞄准</string>
     <string name="controls_no_stick">无摇杆</string>
     <string name="controls_full_only">仅支持全强度</string>
     <string name="paks_no_rumble_here">记忆卡 · 此处无震动</string>
@@ -1622,6 +1675,7 @@
     <string name="controls_stays_none">未按键时保持为无。</string>
     <string name="controls_any_button_used_b">按下的任何按键都会被绑定，包括 B 键</string>
     <string name="paks_choice_sub">选择插在手柄背面的配件。</string>
+    <string name="paks_needs_controller">需要手柄。没有手柄时，只有传输卡能让这位玩家接入游戏。</string>
     <string name="paks_one_game">若需为单个游戏设置，请在顶部标签中选择游戏。</string>
     <string name="paks_no_rumble">此游戏不支持震动卡，将使用记忆卡。</string>
     <string name="paks_auto_value">自动 · %1$s</string>
@@ -1681,7 +1735,7 @@
     <string name="hotkeys_desc_quit">先创建自动即时存档，再返回游戏库或退出 Joey64。</string>
     <string name="hotkeys_desc_slow_motion">降低游玩速度。可设置按键、切换方式和速度。</string>
     <string name="hotkeys_desc_rewind">按住即可倒带。需要先开启记录，可设置回溯时长和记录间隔。</string>
-    <string name="hotkeys_desc_stats">在关闭、简洁、完整和自定义模式间切换。其他选项可在「设置 › 屏幕显示」调整。</string>
+    <string name="hotkeys_desc_stats">在关闭、简洁、完整模式间切换（修改过自定义项目后也包括自定义）。其他选项可在「设置 › 屏幕显示」调整。</string>
     <string name="hotkeys_desc_volume_up" formatted="false">将游戏音量提高 5%。有单独音量设置时保存到该游戏，否则保存到全局。</string>
     <string name="hotkeys_desc_volume_down" formatted="false">将游戏音量降低 5%。有单独音量设置时保存到该游戏，否则保存到全局。</string>
     <string name="hotkeys_desc_mute">切换游戏静音。对应「设置 › 声音」中的全局静音选项。</string>
@@ -1709,7 +1763,7 @@
     <string name="hotkeys_line_pause">暂停游戏，再按一次继续。</string>
     <string name="hotkeys_line_frame_advance">暂停时每按一次推进一帧。游玩时按下会暂停。</string>
     <string name="hotkeys_line_screenshot">保存当前游戏画面的截图。</string>
-    <string name="hotkeys_line_stats">在关闭、简洁、完整和自定义模式间切换。</string>
+    <string name="hotkeys_line_stats">在关闭、简洁、完整模式间切换（修改过自定义项目后也包括自定义）。</string>
     <string name="hotkeys_line_achievements">打开成就页面。</string>
     <string name="hotkeys_line_game_shark">按住时持续触发 GameShark 按键。</string>
     <string name="hotkeys_line_reset">像按下主机的重启键一样重新开始游戏。</string>
@@ -1721,6 +1775,8 @@
     <string name="hotkeys_line_shader_toggle">切换着色器开关，仅在本次游玩中生效。</string>
     <string name="paks_title">手柄配件</string>
     <string name="paks_sub">设置本游戏的手柄配件。带圆点的项目为本游戏单独设置，其余沿用全局设置。振动和强度请在控制设置中调整。</string>
+    <string name="paks_no_controller_tpak">未连接手柄 · 仍可使用传输卡</string>
+    <string name="paks_sub_tpak">没有手柄的玩家也可以插入传输卡，用一个手柄在两个 Game Boy 游戏之间交换。</string>
     <string name="tpak_setup_sub">选择在 %1$s 中使用的 Game Boy 游戏和存档。</string>
     <string name="tpak_row_game">Game Boy 游戏</string>
     <string name="tpak_row_save">Game Boy 存档</string>
@@ -2042,9 +2098,7 @@
     <string name="video_choice_driver_bundled">Joey64 内置 Turnip</string>
     <string name="video_choice_driver_adreno_only">仅限 Adreno GPU</string>
     <string name="video_choice_driver_turnip_detail">Adreno 6xx-8xx</string>
-    <string name="video_choice_driver_purple19_detail">Adreno 6xx，Android 11 及以上</string>
-    <string name="video_choice_driver_turnipz_detail">Adreno 650，Android 11 及以上</string>
-    <string name="video_choice_driver_armsx2_detail">Adreno 6xx-7xx</string>
+    <string name="video_choice_driver_joey64_detail">Adreno 6xx-7xx</string>
     <string name="video_choice_driver_malisx2_detail">Mali GPU</string>
     <string name="video_choice_driver_panvk_detail">Mali GPU，Android 15 及以上</string>
     <string name="video_choice_driver_system">系统驱动</string>
@@ -2074,14 +2128,39 @@
     <string name="video_choice_extras_auto">游戏支持时自动开启</string>
     <string name="crop_choice_off_detail">保留完整画面与黑边</string>
     <string name="crop_choice_thin">轻度</string>
-    <string name="crop_choice_thin_detail">每边从 240 行中裁剪 4 行</string>
+    <string name="crop_choice_thin_detail" formatted="false">2%</string>
     <string name="crop_choice_normal">正常</string>
-    <string name="crop_choice_normal_detail">8 行：绝大多数游戏的黑边宽度</string>
+    <string name="crop_choice_normal_detail" formatted="false">3%：多数游戏的黑边</string>
     <string name="crop_choice_wide">较宽</string>
-    <string name="crop_choice_wide_detail">12 行</string>
+    <string name="crop_choice_wide_detail" formatted="false">5%</string>
     <string name="crop_choice_widest">最宽</string>
-    <string name="crop_choice_widest_detail">16 行</string>
+    <string name="crop_choice_widest_detail" formatted="false">7%</string>
     <string name="crop_choice_exact_lines">精确，%1$s 行</string>
+    <string name="crop_pct">%1$d%%</string>
+    <string name="crop_pct_help">从四边各裁去画面的 %1$d%%；紧贴边缘的 HUD 可能会裁掉几像素。</string>
+    <string name="crop_choice_crop_pct">裁剪 · %1$d%%</string>
+    <string name="crop_choice_zoom_pct">放大 · %1$d%%</string>
+    <string name="crop_choice_zoom_off">放大 · 关</string>
+    <string name="crop_how">方式</string>
+    <string name="crop_how_much">程度</string>
+    <string name="crop_how_crop">裁剪</string>
+    <string name="crop_how_crop_detail">四边裁去相同的量，保持 4:3</string>
+    <string name="crop_how_crop_help">四边裁去相同的量。画面保持 4:3 比例，所以在宽屏上两侧也会被裁掉。</string>
+    <string name="crop_how_zoom">放大</string>
+    <string name="crop_how_zoom_detail">放大或缩小，只裁掉超出屏幕的部分</string>
+    <string name="crop_how_zoom_help">将整个画面放大或缩小。放大：只有超出屏幕的部分会被裁掉，在宽屏上是上下两边，两侧保留。缩小：四周留出边框，黑色或“画面两侧”设置的内容。不会裁掉任何部分。</string>
+    <string name="zoom_choice_off_detail" formatted="false">100%</string>
+    <string name="zoom_choice_little">稍微</string>
+    <string name="zoom_choice_little_detail" formatted="false">110%</string>
+    <string name="zoom_choice_more">更多</string>
+    <string name="zoom_choice_more_detail" formatted="false">120%</string>
+    <string name="zoom_choice_smaller">缩小</string>
+    <string name="zoom_choice_smaller_detail">85%</string>
+    <string name="zoom_smaller_help">画面缩小到原来的 %1$d%%，四周留出边框：黑色或“画面两侧”设置的内容。不会裁掉任何部分。</string>
+    <string name="zoom_off_help">画面保持原始大小。</string>
+    <string name="zoom_n_help">画面放大到原来的 %1$d%%，超出屏幕的部分会被裁掉。</string>
+    <string name="zoom_exact_help" formatted="false">70% 到 150% 之间任意大小，以 1% 为步进，可边看边调。</string>
+    <string name="zoom_exact_detail" formatted="false">以 1% 为步进，70% 到 150%</string>
     <string name="crop_choice_each_edge">每条边</string>
     <string name="crop_choice_game_default">%1$s（此游戏默认）</string>
     <string name="texpack_model_channel">材质包管理</string>
@@ -2110,8 +2189,7 @@
     <string name="slang_model_cant_build">其中某个着色器使用了 librashader 无法在此设备上编译的特性。</string>
     <string name="slang_model_couldnt_load">librashader 无法加载该预设。</string>
     <string name="resnote_gpu">在此设备上，较吃性能的游戏采用 2 倍或更高分辨率时，可能无法全速运行。</string>
-    <string name="resnote_ram">本设备内存为 2 GB：无法使用 4x 和 8x，且 2x 在多数游戏中无法全速运行。</string>
-    <string name="resnote_needs_ram">需要超过 2 GB 内存</string>
+    <string name="resnote_ram">本设备内存为 2 GB：4x 和 8x 会因内存不足而关闭游戏，且 2x 在多数游戏中无法全速运行。</string>
     <string name="resnote_gpu4x">在此设备上，较吃性能的游戏采用 4 倍及以上分辨率时可能无法全速运行。2 倍分辨率搭配清晰画面预设也能获得接近的效果。</string>
     <string name="resnote_gpu8x">在此设备上，8 倍分辨率下多数游戏达不到全速，4 倍分辨率可保持全速。</string>
     <string name="resnote_gpu8x_heavier">在此设备上，较吃性能的游戏采用 8 倍分辨率时可能无法全速运行。</string>
@@ -2325,24 +2403,19 @@
     <string name="game_settings_replace_and_copy">替换并复制</string>
     <string name="onscreen_choice_stats_off_detail">游戏画面上不显示信息</string>
     <string name="onscreen_choice_stats_simple">简洁</string>
-    <string name="onscreen_choice_stats_simple_detail">用一行显示帧率和运行速度</string>
+    <string name="onscreen_choice_stats_simple_detail">帧率、VPS 和运行速度</string>
     <string name="onscreen_choice_stats_full">完整</string>
-    <string name="onscreen_choice_stats_full_detail">显示速度、帧耗时、负载、电量、温度、内存和设备信息</string>
+    <string name="onscreen_choice_stats_full_detail">显示速度、帧耗时、负载、电量、温度和设备信息</string>
     <string name="onscreen_choice_stats_custom">自定义</string>
     <string name="onscreen_choice_stats_custom_detail">只显示你选择的项目</string>
     <string name="onscreen_choice_corner_top_right">右上</string>
     <string name="onscreen_choice_corner_top_left">左上</string>
     <string name="onscreen_choice_corner_bottom_right">右下</string>
     <string name="onscreen_choice_corner_bottom_left">左下</string>
+    <string name="onscreen_choice_size_xsmall">特小</string>
     <string name="onscreen_choice_size_small">小</string>
     <string name="onscreen_choice_size_medium">中</string>
     <string name="onscreen_choice_size_large">大</string>
-    <string name="onscreen_choice_layout_auto">自动</string>
-    <string name="onscreen_choice_layout_auto_detail">侧边有空间时显示在侧边，否则显示在角落</string>
-    <string name="onscreen_choice_layout_side">画面侧边</string>
-    <string name="onscreen_choice_layout_side_detail">每行显示一项</string>
-    <string name="onscreen_choice_layout_corner">画面角落</string>
-    <string name="onscreen_choice_layout_corner_detail">每行显示多项</string>
     <string name="onscreen_choice_graph_line">折线</string>
     <string name="onscreen_choice_graph_bars">柱状</string>
     <string name="onscreen_choice_line_fps">FPS</string>
@@ -2631,6 +2704,9 @@
     <string name="ingame_held_player">P%1$d %2$s</string>
     <string name="ingame_held_many">已按住 %1$s</string>
     <string name="ingame_netplay_label">联机</string>
+    <string name="ingame_netplay_room_label">联机房间</string>
+    <string name="ingame_netplay_codes_off">金手指和代码已关闭</string>
+    <string name="ingame_netplay_same_game">所有人玩的是同一个游戏</string>
     <string name="netplay_player">玩家 %1$d</string>
     <string name="netplay_list_separator">"、"</string>
     <string name="netplay_players">玩家 %1$s</string>
@@ -2699,6 +2775,8 @@
     <string name="pause_restart_casual_line">保留当前进度 · 本次游玩的解锁成就计为普通模式</string>
     <string name="pause_restart_now">立即重启</string>
     <string name="pause_restart_now_line">保存当前进度，然后从该位置重新开始。</string>
+    <string name="pause_restart_pak_off_text">关闭内存扩展卡会让游戏重新开始。上次游戏内存档之后的进度将会丢失。选择“稍后”会保持开启，直到下次重新开始游戏。</string>
+    <string name="pause_restart_fresh">重新开始</string>
     <string name="pause_slot_made_on_quit">退出时生成</string>
     <string name="pause_slot_empty">空</string>
     <string name="pause_slot_undo_save">撤销即时存档</string>
@@ -3425,6 +3503,7 @@
     <string name="prepgfx_count">%1$d / %2$d</string>
     <string name="prepgfx_left">大约还剩 %1$d 秒</string>
     <string name="prepgfx_starting">正在启动</string>
+    <string name="prepgfx_quit">退出</string>
     <string name="reports_id_line">如需删除你的报告，请提供此 ID · 按 A 复制</string>
     <string name="reports_make_new_id">生成新 ID</string>
     <string name="reports_make_new_id_line">之后的报告将无法与之前的报告关联</string>

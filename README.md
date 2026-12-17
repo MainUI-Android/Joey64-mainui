@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://joeysrh.link/discord"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Discord"></a>
+  <a href="https://ko-fi.com/joeysretrohandhelds"><img src="https://img.shields.io/badge/Ko--fi-Support%20me-C73646?style=for-the-badge&logo=kofi&logoColor=white" alt="Support me on Ko-fi"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/JoeysRetroHandhelds/joey64"><img src="https://img.shields.io/badge/Obtainium-Add%20Joey64-7C4DFF?style=for-the-badge&logo=android&logoColor=white" alt="Add to Obtainium"></a>
 </p>
 
@@ -15,12 +16,13 @@ A Nintendo 64 emulator for Android handhelds. It runs its own N64 core,
 inside its own controller-first app: a box-art library, settings for every game, and an in-game menu, all made to
 be used with a gamepad (touch and TV remotes work too).
 
-**AI disclosure:** AI was used for the entire app. The code (the app and our core changes) is written with
-Anthropic's Claude through Claude Code, which also runs most of the device testing. I decide what goes in,
-design the screens and play it on real handhelds.
+**AI disclosure:** I used AI throughout development of the app. I use Anthropic's Claude Code and OpenAI Codex to write code for the app and core and to run device tests. I decide what goes in, design the screens and play on real handhelds.
 
-**Status:** early. Releases are on this repo's Releases page as an APK to install by hand; the app tells you
-when a new one is out.
+**[Download the latest APK](https://github.com/JoeysRetroHandhelds/Joey64/releases/latest)** · Android 10 or newer on 64-bit ARM. Joey64 checks for updates in Settings › About.
+
+**[What's new in 0.2.17](https://github.com/JoeysRetroHandhelds/Joey64/releases/tag/v0.2.17)** · Incremental save states, C buttons on either stick, more options for on-screen stats, and graphics fixes for Mario Kart 64 and Mario Party 2 on Adreno.
+
+I'm still working on performance, especially on lower-end handhelds and at higher resolutions. The next update may take a little longer than usual while I test those changes across devices.
 
 ## Video guide
 
@@ -36,14 +38,12 @@ Store build and actually play with it (Google checks that it's used).
 1. Join the testers group: [groups.google.com/g/joey64-testers](https://groups.google.com/g/joey64-testers)
 2. Then get the app here: [play.google.com/apps/testing/com.joeysretro.joey64](https://play.google.com/apps/testing/com.joeysretro.joey64)
 
-At least 12 people need to stay opted in for 14 days in a row, so please stay in for the whole time. The Play
-Store build should install right over the GitHub build and gets the same updates; for now there's no real
-difference between the two.
+At least 12 people need to stay opted in for 14 days in a row, so please stay in for the whole time. The Play Store build updates through Google Play. Both builds include the bundled GPU drivers. To add your own Vulkan driver, use the GitHub build.
 
 ## What's special
 
 - **It sets itself up for your device.** Joey64 looks at the GPU and its driver and picks the renderer
-  (parallel-RDP on Vulkan, or GLideN64), the driver (Joey64 bundles a dozen Vulkan drivers, mostly Turnip
+  (parallel-RDP on Vulkan, or GLideN64), the driver (Joey64 bundles four Vulkan drivers, two of them Turnip
   builds, and uses the one that measured fastest on that GPU, or the system driver where that is best) and the
   tuning that measured best on that kind of chip. On a GPU we haven't tested, a driver that won't start a game
   is set aside and the next one is tried by itself, and Auto keeps looking for a faster one while you play.
@@ -54,30 +54,33 @@ difference between the two.
 - **Lower lag.** Each frame is shown about one frame (~16 ms) sooner than mupen64plus normally does. Audio
   uses an exclusive low-latency stream where the device allows it, and the audio buffer grows only when a device
   needs it. Frame pacing's Auto picks by the screen: on 100 Hz and faster screens "Steady, less lag", where each frame is
-  timed to the screen, so motion is even without building up lag; on slower screens "Lowest lag", with each frame timed to the screen's refresh while the game keeps up. Run-ahead (1-4 frames, off
+  timed to the screen, so motion is even without building up lag; on slower screens "Lowest lag", with each frame timed to the screen's refresh while the game keeps up. On screens up to 2% off 60 Hz (a 61 Hz panel), the game and its sound follow the screen's rate, as RetroArch does. Run-ahead (1-4 frames, off
   unless you turn it on) takes off more.
 - **Faster parallel-RDP.** Joey64 skips refreshes that would show the same picture again, and uses a "smart
   sync" that waits for the GPU only when the game reads back what it drew. Games that need exact framebuffer
   reads (Pokémon Snap's photos, Resident Evil 2) keep them without paying for full synchronous mode everywhere.
-  On Adreno, the GPU clock is kept up while a game runs, so frames that wait for the GPU don't run long.
-  With parallel-RDP, the RSP's recompiler does the chip's vector maths in ARM64 code of its own, and upscaled
+  On Adreno, the GPU clock is kept up while frames run long, and left to the phone in light games, which saves power.
+  With parallel-RDP, most of the RSP's graphics work runs as native ARM code (arMLEt, by beebono), the RSP's
+  recompiler does the rest of the chip's vector maths in ARM64 code of its own, and upscaled
   pictures are read back without drawing each frame a second time at the N64's own resolution. Full-width screen
   and depth clears are written in one go instead of drawn. On devices with only small CPU cores, a Preparing
   graphics window builds each game's graphics before play (with progress, time left and Skip), so the game
-  doesn't stutter while they build. On Adreno 610-640 GPUs, game memory copies that don't touch what the GPU
+  doesn't stutter while they build. On Mali and Adreno 610-640 GPUs, game memory copies that don't touch what the GPU
   drew no longer wait for it.
 - **Netplay built for handhelds.** Host a room on your own device and share an 8-character room code. Rooms on
   the same Wi-Fi show up by themselves, and public rooms are listed worldwide. The router's port is opened for
   you (NAT-PMP or UPnP). When every device in the room is fast enough, the room uses rollback: your inputs show
   after one frame and the game corrects itself when a late input arrives; otherwise input delay adjusts to the
   connection while you play. No relay server sits in the middle. It supports up to 4 players, and checks that
-  everyone has the same ROM.
+  everyone has the same ROM. Cheats and widescreen and 60 fps codes are off in a room, for everyone.
 - **Works with RetroArch.** Joey64 reads and writes RetroArch's Mupen64Plus-Next saves and save states as they
   are, imports a RetroArch setup on first run, and uses your RetroArch shader presets (.slangp, through
   librashader) and overlay packs straight from their folders. Saves and states from M64Plus FZ can be imported
   too, from either of its game data folder layouts.
 - **Transfer Pak for every player.** Each player can have their own Game Boy game and save (Pokémon Stadium 1
-  and 2), read from your Game Boy folders, including RetroArch's Gambatte or mGBA saves.
+  and 2), read from your Game Boy folders, including RetroArch's Gambatte or mGBA saves. A player with no
+  controller can still get a Transfer Pak, so one player can trade between two Game Boy games. Joey64 keeps its
+  copy of each Game Boy save in `saves/transferpak/` under the Game Boy game's own name, as RetroArch names it.
 - **64DD.** Disk games run with your own IPL BIOS, alone or with their cartridge (F-Zero X Expansion Kit,
   Dezaemon DD), with disk saves.
 - **Talk to Pikachu.** Hey You, Pikachu! hears you through your device's microphone: hold Z and speak. The
@@ -100,6 +103,7 @@ difference between the two.
   set. You can pick your own picture or hide a cover.
 - One tile per game: regional copies, revisions and betas fold together (USA, Europe, Japan and others), and
   the game's options pick which version plays. A short grey line tells apart copies that share a name.
+  When you're signed in to RetroAchievements, Joey64 prefers a copy with achievements and marks it in gold under Versions.
 - Search, Favourites, your own collections, and filters (4 players, hacks and translations, never played, has
   achievements, has a widescreen or 60 fps code). Sort by name, recently played, most played or recently added. Hide games you don't want to
   see.
@@ -123,6 +127,7 @@ Pick the folder in Settings › Library › BIOS › 64DD BIOS. Any file name wo
   hand.
 - GPU driver: Auto, any of the bundled drivers, or a Vulkan driver you add yourself, on Adreno or Mali (a driver
   .zip with its meta.json, as other emulators use; not in the Google Play build).
+  The driver previously listed as ARMSX2 is now **Joey64 Turnip**. I started with [bmdhacks' ARMSX2 Turnip](https://github.com/bmdhacks/armsx2-turnip) and adapted it so parallel-RDP can read the emulated N64's memory directly on supported Adreno devices. Your driver selection carries over.
 - Resolution: native by default, upscaling up to 4x or 8x where the GPU allows it. On devices where the higher
   sizes run slow, the setting says so.
 - Texture packs (on parallel-RDP): GLideN64 .hts and .htc packs and PNG packs, from a folder or a pack file, also
@@ -132,7 +137,7 @@ Pick the folder in Settings › Library › BIOS › 64DD BIOS. Any file name wo
 - Picture shape: Auto, 4:3, 16:9, stretch, integer scaling. Widescreen and 60 fps: switch them on and each game
   that has a code for it gets one (or pick a game's version yourself); games with their own 16:9 mode get the
   16:9 picture for it.
-- Crop edges and trim the game's own black border (one border for the whole play, for the games we have measured).
+- Crop edges, or zoom the whole picture bigger or smaller, and trim the game's own black border (one border for the whole play, for the games we have measured).
 - Look: Auto (the N64's filters at native, sharp when upscaled), the N64's filters (VI anti-aliasing, dither
   filter, bilinear) or sharp presets, deinterlacing,
   supersampling.
@@ -151,6 +156,7 @@ Pick the folder in Settings › Library › BIOS › 64DD BIOS. Any file name wo
   sticks get the stick on the D-pad and a hold button for the C buttons.
 - Remap every button, per player and per game; one N64 button can take up to four controls. Profiles to save
   and load a mapping.
+- Put the C buttons on either stick or map them individually. If you choose the left stick, you can move the N64 stick to the right.
 - A controller that connects for the first time asks which player it is (once, every time, or never).
 - Stick feel: range, response curve, octagon gate like a real N64 stick, invert, swap, dead zone and
   anti-dead zone, trigger threshold, with a live preview. Analog-only triggers also work as L2 / R2 for hotkeys and menus.
@@ -167,19 +173,20 @@ Pick the folder in Settings › Library › BIOS › 64DD BIOS. Any file name wo
 - A controller that disconnects pauses the game until it comes back (or another player takes over).
 
 ### Playing
-- Save states: 10 slots with pictures, plus an auto save state when you quit and up to 10 older ones, all in
-  RetroArch's format. Undo the last load or save.
+- Save states use RetroArch's format. You get 10 slots with pictures by default, an auto save state when you quit and up to 10 older auto saves. You can undo the last load or save.
+- **Incremental save states.** Turn on **Settings › Saves › Increment save state automatically** to make the save state hotkey create a new numbered slot each time, even past slot 10. Set **Save states to keep** to 0 to keep them all. With a limit, Joey64 deletes the oldest numbered state when a new save takes you past that limit.
 - Rewind (up to 5 minutes back), fast-forward (125-400%, toggle, hold or by trigger pressure), slow motion, frame
   advance.
 - Cheats: GameShark lists downloaded for each game, with notes, and a GameShark button for codes that need one.
 - RetroAchievements: sign in, unlock pop-ups and sounds, progress, subsets as tabs. Unlocks made offline are
   sent later, or through RAOfflineProxy. Softcore only for now.
-- Emulation settings per game: overclock, CPU core, Expansion Pak, thermal fallback, run-ahead, frame skip
+  To hide the startup warning, turn off **Settings › RetroAchievements › Pop-ups › Unknown emulator warning**.
+- Emulation settings per game: overclock, CPU core, Expansion Pak, save type, thermal fallback, run-ahead, frame skip
   (when behind or every other frame, for devices that can't quite keep up).
 - Audio settings: volume, latency, mono, fast-forward sound, playing alongside music from other apps.
 - On-screen stats: frame rate, speed, a frame-time graph, CPU, GPU, battery, temperature, RAM, driver and
-  renderer, in a corner or down the side of the picture. Also pop-ups for states, screenshots, hotkeys and
-  more, each kind on or off.
+  renderer, in a corner or down the side of the picture. Simple shows FPS, VPS and speed. You can choose an extra small font and a dimmed or AMOLED black background.
+- Turn pop-ups for states, screenshots and hotkeys on or off individually.
 
 ### Settings and data
 - Global or one game: Video, Emulation, Audio and Controls settings are set for every game (Global), then

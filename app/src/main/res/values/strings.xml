@@ -211,6 +211,7 @@
     <string name="game_options_show_again">Show again</string>
     <string name="game_options_hide">Hide game</string>
     <string name="game_options_versions">Versions</string>
+    <string name="game_versions_has_achievements">Has achievements</string>
     <string name="game_options_versions_note">The tile plays the ticked one. Each keeps its own saves.</string>
     <!-- A copy's play time in Versions: "Played 6 h 20 min" (the time starts lower-case). -->
     <string name="game_options_played">Played %1$s</string>
@@ -318,7 +319,6 @@
     <string name="onscreen_section_stats">Stats overlay</string>
     <string name="onscreen_section_popups">Pop-ups</string>
     <string name="onscreen_row_stats">Stats</string>
-    <string name="onscreen_row_layout">Layout</string>
     <string name="onscreen_row_graph">Graph</string>
     <string name="onscreen_row_position">Position</string>
     <string name="onscreen_row_size">Size</string>
@@ -351,6 +351,22 @@
     <string name="saves_row_import_fz">Import from M64Plus FZ</string>
     <string name="saves_row_data_folder">Data folder</string>
     <string name="saves_row_recovery">Recovery state</string>
+    <!-- Approved slotinc mockup 2026-12-14. -->
+    <string name="saves_section_states">Save states</string>
+    <string name="saves_row_increment">Increment save state automatically</string>
+    <string name="saves_row_increment_keep">Save states to keep</string>
+    <string name="saves_increment_off_help">Off: the save state hotkey writes over the slot in use. On: each save goes to a new slot, so earlier ones are kept.</string>
+    <string name="saves_increment_on_help">On: each save state goes to a new slot after the newest one, counting up past 10. Off: the save state hotkey writes over the slot in use.</string>
+    <string name="saves_increment_keep_help">How many saved slots to keep. Past that, the oldest is deleted when a new one is made. 0 keeps every one.</string>
+    <string name="saves_increment_keep_off">Turn on Increment save state automatically to use it.</string>
+    <!-- %1$d the number kept. -->
+    <string name="saves_increment_keep_n_help">%1$d. The oldest save state is deleted when a new one is made past %1$d.</string>
+    <string name="saves_increment_unlimited">0 · unlimited</string>
+    <string name="saves_increment_keep_sub">With Increment save state automatically on.</string>
+    <string name="saves_increment_keep_note_all">0 keeps every one.</string>
+    <!-- %1$d the number kept. -->
+    <string name="saves_increment_keep_note_n">0 keeps every one. Past %1$d, the oldest save state is deleted when a new one is made.</string>
+    <string name="hint_by_ten">By 10</string>
 
     <!-- Settings › Library: section and row names (Settings search reads the same ones). -->
     <string name="library_tab_section_show">Show</string>
@@ -394,6 +410,10 @@
     <string name="ra_row_challenge">Challenge badges</string>
     <string name="ra_row_leaderboards">Leaderboards</string>
     <string name="ra_row_start_summary">Game start summary</string>
+    <!-- Approved rawarn mockup 2026-12-14. -->
+    <string name="ra_row_warning">Unknown emulator warning</string>
+    <string name="ra_help_warning_on">RetroAchievements adds it while it doesn\'t know Joey64. On: it pops up as a game starts. Off: no pop-up or sound.</string>
+    <string name="ra_help_warning_off">Off: the warning doesn\'t pop up when a game starts, and the Achievements pages leave it out.</string>
     <string name="ra_row_popup_place">Pop-up place</string>
     <string name="ra_row_badge_place">Badge place</string>
     <string name="ra_row_stay">Pop-ups stay for</string>
@@ -637,8 +657,8 @@
     <string name="crop_trim_help">Cuts off the black border some games leave around their own picture (Banjo-Kazooie), so the picture fills the screen. None of the game\'s picture is lost.</string>
     <string name="crop_trim_detail">The black some games leave round their picture</string>
     <string name="crop_exact">Exact</string>
-    <string name="crop_exact_help">Any amount from 0 to 32 lines of 240, in steps of 2, for a game that needs something in between.</string>
-    <string name="crop_exact_detail">Steps of 2 lines, up to 32</string>
+    <string name="crop_exact_help" formatted="false">Any amount from 0 to 15% of the picture, in steps of 1%, for a game that needs something in between.</string>
+    <string name="crop_exact_detail" formatted="false">Steps of 1%, up to 15%</string>
     <string name="crop_off_help">The whole picture, as the game draws it.</string>
     <string name="crop_4_help">4 lines of 240 off each edge, for a thin border.</string>
     <string name="crop_8_help">8 lines of 240 off each edge, the black border most games draw. A HUD at the very edge can lose a few pixels.</string>
@@ -852,7 +872,6 @@
     <string name="video_global_is_trim">Global is %1$s, trim %2$s.</string>
     <string name="video_y_puts_back">Y puts it back to global.</string>
     <!-- %1$s the row's help before it. -->
-    <string name="video_res_runs_2x">%1$s On this device it runs at 2x.</string>
     <!-- %1$s the row's help before it, %2$s the RetroArch preset's name. -->
     <string name="video_res_slang_native">%1$s With %2$s on, the game draws at Native (1x): the shader asks for the game\'s own size.</string>
     <string name="video_already_added">Already added</string>
@@ -1148,6 +1167,7 @@
     <string name="emulation_same_for_all_help">The same for every game. Pick Global in the chip above to change it.</string>
     <string name="emulation_pak_all_help">On for every game. To turn it off for one game, pick that game in the chip above.</string>
     <string name="emulation_pak_needed_help">This game needs the Expansion Pak, so it\'s always on.</string>
+    <string name="emulation_pak_next_fresh">Takes effect the next time the game starts fresh.</string>
     <!-- %1$s the row's description. -->
     <string name="emulation_overclock_hardcore_help">%1$s Hardcore plays always run at Normal.\n\nTurn Hardcore off in Settings › RetroAchievements to change it.</string>
     <!-- %1$s the global choice's name. -->
@@ -1187,7 +1207,7 @@
     <string name="emulation_expansion_pak_help">The extra 4 MB of memory. Off can help speed in a few games.</string>
     <string name="emulation_thermal_help">Lowers the fast-forward speed as the device gets hot.</string>
     <string name="emulation_run_ahead_help">Runs the game ahead in the background, so a press shows on screen sooner. Each frame is run once more for every frame ahead, so it needs a fast device. More frames than the game\'s own delay can make it skip. Off in netplay rooms.</string>
-    <string name="emulation_frame_skip_help">When the game can\'t keep full speed, leaves some pictures undrawn so the game and its sound stay at the right speed. The picture moves less smoothly.</string>
+    <string name="emulation_frame_skip_help">When the game can\'t keep full speed, leaves some pictures undrawn so the game and its sound stay at the right speed. The picture moves less smoothly. Works on parallel-RDP only.</string>
     <string name="emulation_row_vi_refresh">VI refresh</string>
     <string name="emulation_auto_in_hardcore">Auto in Hardcore</string>
     <string name="emulation_vi_refresh_help">How long the N64 takes to draw each line of the picture. Auto is right for most games; 1500 fixes sound drifting out of step in some PAL games\' cutscenes (Perfect Dark, Smash Bros., Rayman 2, DK64). Hardcore plays use Auto.</string>
@@ -1197,6 +1217,28 @@
     <string name="emu_choice_vi_2200" translatable="false">2200</string>
     <string name="emu_choice_vi_2200_detail">Slower refresh; for a game that runs too fast</string>
     <string name="ingame_restart_row_vi_refresh">VI refresh</string>
+    <string name="emulation_row_save_type">Save type</string>
+    <string name="emulation_save_type_help">The save chip on the cartridge. Automatic is right for every game in the game list; change it only when a hack or homebrew game won\'t save.</string>
+    <string name="emulation_save_all_help">Set for one game: pick that game in the chip above.</string>
+    <string name="emulation_set_per_game">Set per game</string>
+    <string name="emulation_save_note">This game\'s save is kept whichever you pick: going back to Automatic finds it again.</string>
+    <string name="emulation_save_auto_value">Automatic · %1$s</string>
+    <string name="emu_choice_save_auto">Automatic</string>
+    <string name="emu_choice_save_eeprom4k">EEPROM 4 Kbit</string>
+    <string name="emu_choice_save_eeprom4k_detail">Most games: Super Mario 64, Mario Kart 64</string>
+    <string name="emu_choice_save_eeprom16k">EEPROM 16 Kbit</string>
+    <string name="emu_choice_save_eeprom16k_detail">Banjo-Tooie, Yoshi\'s Story, DK64 hacks</string>
+    <string name="emu_choice_save_sram" translatable="false">SRAM</string>
+    <string name="emu_choice_save_sram_detail">Ocarina of Time, F-Zero X</string>
+    <string name="emu_choice_save_flash" translatable="false">FlashRAM</string>
+    <string name="emu_choice_save_flash_detail">Majora\'s Mask, Pokémon Stadium 2</string>
+    <string name="emu_choice_save_none">No save chip</string>
+    <string name="emu_save_auto_list">%1$s for this game, from the game list</string>
+    <string name="emu_save_auto_id">%1$s, from its game ID (%2$s)</string>
+    <string name="emu_save_auto_id_plain">%1$s, from its game ID</string>
+    <string name="emu_save_auto_header">%1$s, from the game\'s header</string>
+    <string name="emu_save_auto_default">%1$s, the usual type for a game not in the game list</string>
+    <string name="ingame_restart_row_save_type">Save type</string>
     <string name="emulation_applies_next_start">Applies when the game next starts.</string>
     <!-- %1$s a row's description, %2$s emulation_applies_next_start. -->
     <string name="emulation_help_and_applies">%1$s %2$s</string>
@@ -1225,11 +1267,14 @@
         <item quantity="one">%1$d kind</item>
         <item quantity="other">%1$d kinds</item>
     </plurals>
-    <string name="onscreen_stats_help">Off, Simple (one line), Full (everything) or Custom (the lines you pick). The Stats overlay hotkey steps through them in game.</string>
-    <string name="onscreen_layout_help">How the stats are laid out: down the side of the picture, or in the corner.</string>
+    <string name="onscreen_stats_help">Off, Simple (FPS, VPS and speed), Full (the stats, this game\'s settings and the device) or Custom (the lines you pick). The Stats overlay hotkey steps through them in game.</string>
     <string name="onscreen_graph_help">The frame times graph: a line, or bars.</string>
-    <string name="onscreen_position_help">The corner the stats sit in. Pop-ups in the same corner move to the other side.</string>
-    <string name="onscreen_size_help">How big the stats\' text is.</string>
+    <string name="onscreen_position_help">The corner the stats sit in: down the black bar on that side when it holds them, else over the picture. Pop-ups in the same corner move to the other side.</string>
+    <string name="onscreen_row_background">Background</string>
+    <string name="onscreen_background_help">Dimmed: the stats sit on a see-through dark panel. AMOLED black: in the black bar they sit on pure black, so the screen there stays off; over the picture they keep the dimmed panel.</string>
+    <string name="onscreen_choice_bg_dimmed">Dimmed</string>
+    <string name="onscreen_choice_bg_black">AMOLED black</string>
+    <string name="onscreen_size_help">How big the stats\' text is, and so how wide the panel is. Extra small fits the narrow black bar on screens a little wider than 4:3, such as the RG DDS.</string>
     <string name="onscreen_lines_help">The lines Custom shows.</string>
     <string name="onscreen_save_states_help">Saved, loaded and the slot when you change it. A state that didn\'t save or load always shows.</string>
     <string name="onscreen_screenshots_help">Screenshot saved. One that wasn\'t saved always shows.</string>
@@ -1277,7 +1322,7 @@
     <string name="onscreen_cover_driver_found">Driver found</string>
     <string name="onscreen_cover_driver_found_eg">“parallel-RDP is running · With Turnip Gen8”</string>
     <string name="onscreen_cover_trying">Trying faster</string>
-    <string name="onscreen_cover_trying_eg">“Trying a faster driver · ARMSX2 Turnip”</string>
+    <string name="onscreen_cover_trying_eg">“Trying a faster driver · Joey64 Turnip”</string>
     <string name="onscreen_cover_faster">Faster found</string>
     <string name="onscreen_cover_faster_eg">“Faster driver found · …”</string>
     <string name="onscreen_cover_back">Back to the old</string>
@@ -1598,7 +1643,7 @@
     <!-- What's sent, in three parts: the middle line is only in testing builds. Keep the two spaces and • before each item. -->
     <string name="reports_whats_sent_1">"This device\n  • Maker, model, board and hardware names, chip, GPU and its driver (the OpenGL renderer when there is no Vulkan GPU), Android version\n  • Screen size and density\n  • Joey64 and core version\n\nEach game you play\n  • The game\'s ID (its ROM\'s MD5) and header code\n  • Renderer, resolution and the settings you changed\n  • Minutes played and average speed\n  • How it ended: you quit, it crashed or stopped responding, or Android closed it\n  • Whether it started, and how long its first picture took\n  • Stutter (slow frames), audio crackles, and input delay\n  • How hot the device got, and its performance, fan and battery saver modes\n  • CPU core and graphics timing used, screen refresh rate, how many cheats were on, and whether it started from a save state\n\nNetplay games\n  • Whether you hosted or joined, how many players, input delay, ping, how often and how long the game waited, whether the games went out of step, players who left, and how the room ended. No names, room codes or addresses\n\nProblems\n  • For a game that crashed, froze, was closed by Android or stuttered, and for netplay games: Joey64\'s whole log for that play (up to about 4 MB), with folders, names and outside addresses taken out\n"</string>
     <string name="reports_whats_sent_testing">"  • This test build sends that log for every game\n"</string>
-    <string name="reports_whats_sent_2">"\nImports\n  • Each copy from M64Plus FZ or RetroArch: which app, how its folder is laid out, how many games, saves and save states it found, and how many were copied, kept or failed. No file or folder names\n\nLibrary\n  • Each time Joey64 looks through your ROM folders: how many folders, files and games it found, and what kind of file each one it left out is (a .rar, a zip named like a ROM). No file or folder names\n\nBox art\n  • Games with no cover, or whose cover you changed: the game\'s ID and file name\n\nCrashes\n  • Where it happened and the first lines of the error, or for a crash in the emulator, the code it was running (library names only)\n\nNever sent: your name, accounts or RetroAchievements sign-in, folders, ROMs, saves, location. The server sees your IP address to stop floods. It keeps only a scrambled part of it, for one day."</string>
+    <string name="reports_whats_sent_2">"\nImports\n  • Each copy from M64Plus FZ or RetroArch: which app, how its folder is laid out, how many games, saves and save states it found, and how many were copied, kept or failed. No file or folder names\n\nLibrary\n  • Each time Joey64 looks through your ROM folders: how many folders, files and games it found, and what kind of file each one it left out is (a .rar, a zip named like a ROM), and for a file it couldn\'t read, the kind of read error. No file or folder names\n\nBox art\n  • Games with no cover, or whose cover you changed: the game\'s ID and file name\n\nCrashes\n  • Where it happened and the first lines of the error, or for a crash in the emulator, the code it was running (library names only)\n\nNever sent: your name, accounts or RetroAchievements sign-in, folders, ROMs, saves, location. The server sees your IP address to stop floods. It keeps only a scrambled part of it, for one day."</string>
     <string name="reports_title">Send reports</string>
     <string name="reports_subtitle">Helps find the best driver and settings for each device, the games that need box art, and crashes to fix.</string>
     <string name="reports_off_detail">Joey64 sends nothing.</string>
@@ -1747,7 +1792,9 @@
     <!-- The new controller card. %1$s the controller's name. -->
     <string name="connecting_card_title_seen">%1$s connected</string>
     <string name="connecting_card_title_new">New controller: %1$s</string>
-    <string name="connecting_card_not_now_seen">Leave it unused this time.</string>
+    <!-- In a game: the controller plays no part until it connects again. In the library: nothing changes now. -->
+    <string name="connecting_card_not_now_seen">Leave it unused until it connects again.</string>
+    <string name="connecting_card_not_now_seen_library">Keep it as it is · asks again when it next connects</string>
     <string name="connecting_card_not_now_new">Leave it unused · set it in Controls</string>
     <!-- Who has a player now. -->
     <string name="connecting_card_built_in">Built-in controls</string>
@@ -1858,6 +1905,16 @@
     <!-- %1$s the button held for the C buttons: "Hold R2". -->
     <string name="controls_hold_key">Hold %1$s</string>
     <string name="controls_split">Split</string>
+    <!-- The C buttons row's choices (approved csticks mockup 2026-12-14, screens 1-2). -->
+    <string name="controls_c_title">C buttons</string>
+    <string name="controls_c_sub">What presses C-up, C-down, C-left and C-right.</string>
+    <string name="controls_c_right_detail">The default: its four directions press them</string>
+    <string name="controls_c_left_detail">Its four directions press them</string>
+    <string name="controls_c_split_detail">Each C button has its own button</string>
+    <string name="controls_c_left_ask_title">The stick is on the left stick</string>
+    <string name="controls_c_left_ask_sub">The C buttons and the N64 stick can\'t share a stick.</string>
+    <string name="controls_c_left_ask_move">Move the stick to the right stick</string>
+    <string name="controls_c_left_ask_move_detail">The modern shooter layout: right stick aims</string>
     <string name="controls_no_stick">No stick</string>
     <string name="controls_full_only">Full only</string>
     <string name="paks_no_rumble_here">Controller Pak · no rumble here</string>
@@ -1889,7 +1946,7 @@
     <string name="controls_help_dpad_stick">The D-pad moves the N64 stick (Stick), so it doesn\'t press the N64 D-pad.</string>
     <string name="controls_help_dpad">The N64 D-pad\'s four directions. A shows them one by one.</string>
     <string name="controls_help_c_hold">Hold %1$s, then the four face buttons are the C buttons, each in its own place. A opens them.</string>
-    <string name="controls_help_c">The N64\'s four C buttons. A shows them one by one.</string>
+    <string name="controls_help_c">The N64\'s four C buttons. The right stick, the left stick, or Split, where each has its own button: Split shows them one by one.</string>
     <string name="controls_help_c_hold_row">While this button is held, the buttons below press the C buttons instead of their own; a button used only for C buttons presses them without it too. None: each C button has a button of its own.</string>
     <string name="controls_help_no_stick">This device has no stick.</string>
     <string name="controls_help_dead_zone">How far the stick moves before the game sees it. Raise it if the game moves on its own.</string>
@@ -2009,6 +2066,7 @@
 
     <!-- Paks: the choices' help. %1$s the pak Auto picks, or the Game Boy game. -->
     <string name="paks_choice_sub">What\'s in the back of the controller.</string>
+    <string name="paks_needs_controller">Needs a controller. Without one only a Transfer Pak plugs this player in.</string>
     <string name="paks_one_game">For one game: pick it in the chip.</string>
     <string name="paks_no_rumble">This game has no Rumble Pak support: it gets the Controller Pak.</string>
     <string name="paks_auto_value">Auto · %1$s</string>
@@ -2076,7 +2134,7 @@
     <string name="hotkeys_desc_quit">Makes an auto save state, then goes to the library or exits Joey64.</string>
     <string name="hotkeys_desc_slow_motion">Slows the game down. Pick its button, Toggle or Hold, and how slow.</string>
     <string name="hotkeys_desc_rewind">Hold to go back in time. Turn recording on, and pick how far back and how often a moment is kept.</string>
-    <string name="hotkeys_desc_stats">Steps through Off, Simple, Full and Custom. Settings › On screen sets the rest.</string>
+    <string name="hotkeys_desc_stats">Steps through Off, Simple, Full, and Custom once you\'ve changed its lines. Settings › On screen sets the rest.</string>
     <string name="hotkeys_desc_volume_up" formatted="false">The game\'s sound 5% louder. Saved as Settings › Audio\'s Volume: the game\'s own if it has one, else global\'s.</string>
     <string name="hotkeys_desc_volume_down" formatted="false">The game\'s sound 5% quieter. Saved as Settings › Audio\'s Volume: the game\'s own if it has one, else global\'s.</string>
     <string name="hotkeys_desc_mute">Turns the game\'s sound off, and on again. It\'s Settings › Audio\'s Mute, the same for every game.</string>
@@ -2104,7 +2162,7 @@
     <string name="hotkeys_line_pause">Stops the game with no menu, until you press it again.</string>
     <string name="hotkeys_line_frame_advance">Paused, one frame a press. Playing, it pauses.</string>
     <string name="hotkeys_line_screenshot">Saves a picture of the game.</string>
-    <string name="hotkeys_line_stats">Steps through Off, Simple, Full and Custom.</string>
+    <string name="hotkeys_line_stats">Steps through Off, Simple, Full, and Custom once you\'ve changed its lines.</string>
     <string name="hotkeys_line_achievements">Opens the Achievements page.</string>
     <string name="hotkeys_line_game_shark">The GameShark\'s button, held for as long as you hold it.</string>
     <string name="hotkeys_line_reset">Starts the game over, as the console\'s Reset.</string>
@@ -2118,6 +2176,8 @@
     <!-- The game's Paks card (library options and pause menu). -->
     <string name="paks_title">Paks</string>
     <string name="paks_sub">This game\'s paks. A dot is this game\'s own; the rest follow Global. Rumble and strength stay in Controls.</string>
+    <string name="paks_no_controller_tpak">No controller · a Transfer Pak still works here</string>
+    <string name="paks_sub_tpak">A player with no controller can still get a Transfer Pak, to trade between two Game Boy games with one controller.</string>
 
     <!-- Transfer Pak setup. %1$s the N64 game's name. -->
     <string name="tpak_setup_sub">Pick the Game Boy game and its save for %1$s.</string>
@@ -2516,9 +2576,7 @@
     <string name="video_choice_driver_bundled">Joey64\'s Turnip</string>
     <string name="video_choice_driver_adreno_only">Adreno GPUs only</string>
     <string name="video_choice_driver_turnip_detail">Adreno 6xx-8xx</string>
-    <string name="video_choice_driver_purple19_detail">Adreno 6xx, Android 11 and up</string>
-    <string name="video_choice_driver_turnipz_detail">Adreno 650, Android 11 and up</string>
-    <string name="video_choice_driver_armsx2_detail">Adreno 6xx-7xx</string>
+    <string name="video_choice_driver_joey64_detail">Adreno 6xx-7xx</string>
     <string name="video_choice_driver_malisx2_detail">Mali GPUs</string>
     <string name="video_choice_driver_panvk_detail">Mali GPUs, Android 15 and up</string>
     <string name="video_choice_driver_system">The system driver</string>
@@ -2556,15 +2614,40 @@
     <!-- Crop edges' choices (VideoChoices.crop, GameCrop). -->
     <string name="crop_choice_off_detail">The whole picture, border and all</string>
     <string name="crop_choice_thin">Thin</string>
-    <string name="crop_choice_thin_detail">4 lines of 240 off each edge</string>
+    <string name="crop_choice_thin_detail" formatted="false">2%</string>
     <string name="crop_choice_normal">Normal</string>
-    <string name="crop_choice_normal_detail">8 lines: most games\' black border</string>
+    <string name="crop_choice_normal_detail" formatted="false">3%: most games\' black border</string>
     <string name="crop_choice_wide">Wide</string>
-    <string name="crop_choice_wide_detail">12 lines</string>
+    <string name="crop_choice_wide_detail" formatted="false">5%</string>
     <string name="crop_choice_widest">Widest</string>
-    <string name="crop_choice_widest_detail">16 lines</string>
+    <string name="crop_choice_widest_detail" formatted="false">7%</string>
     <!-- %1$s an even number of lines that has no name ("Exact, 10 lines"). -->
     <string name="crop_choice_exact_lines">Exact, %1$s lines</string>
+    <string name="crop_pct">%1$d%%</string>
+    <string name="crop_pct_help">%1$d%% of the picture off each edge. A HUD at the very edge can lose a few pixels.</string>
+    <string name="crop_choice_crop_pct">Crop · %1$d%%</string>
+    <string name="crop_choice_zoom_pct">Zoom · %1$d%%</string>
+    <string name="crop_choice_zoom_off">Zoom · Off</string>
+    <string name="crop_how">How</string>
+    <string name="crop_how_much">How much</string>
+    <string name="crop_how_crop">Crop</string>
+    <string name="crop_how_crop_detail">The same off every edge, keeps 4:3</string>
+    <string name="crop_how_crop_help">The same amount off every edge. The picture keeps its 4:3 shape, so on a wide screen the sides go too.</string>
+    <string name="crop_how_zoom">Zoom</string>
+    <string name="crop_how_zoom_detail">Bigger or smaller, only loses what runs off the screen</string>
+    <string name="crop_how_zoom_help">Makes the whole picture bigger or smaller. Bigger: only what runs off this screen is lost, on a wide screen the top and bottom, the sides stay. Smaller: a border all round, black or what Sides of the picture shows there. Nothing is cut.</string>
+    <string name="zoom_choice_off_detail" formatted="false">100%</string>
+    <string name="zoom_choice_little">A little</string>
+    <string name="zoom_choice_little_detail" formatted="false">110%</string>
+    <string name="zoom_choice_more">More</string>
+    <string name="zoom_choice_more_detail" formatted="false">120%</string>
+    <string name="zoom_choice_smaller">Smaller</string>
+    <string name="zoom_choice_smaller_detail" formatted="false" translatable="false">85%</string>
+    <string name="zoom_smaller_help">The picture %1$d%% of its size, with a border all round: black, or what Sides of the picture shows there. Nothing is cut.</string>
+    <string name="zoom_off_help">The picture at its own size.</string>
+    <string name="zoom_n_help">The picture %1$d%% of its size. What runs off the screen is cut.</string>
+    <string name="zoom_exact_help" formatted="false">Any size from 70% to 150%, in steps of 1%, to set it by eye.</string>
+    <string name="zoom_exact_detail" formatted="false">Steps of 1%, 70% to 150%</string>
     <string name="crop_choice_each_edge">Each edge</string>
     <!-- The Crop edges row while a game's own default applies: %1$s the amount ("Normal (this game's default)"). -->
     <string name="crop_choice_game_default">%1$s (this game\'s default)</string>
@@ -2609,8 +2692,7 @@
 
     <!-- Resolution's note when this device is slow at higher resolutions, and Run-ahead's (video/ResNote.kt). -->
     <string name="resnote_gpu">On this device 2x and higher can run below full speed in heavier games.</string>
-    <string name="resnote_ram">This device has 2 GB of memory: 4x and 8x don\'t fit, and 2x runs below full speed in most games.</string>
-    <string name="resnote_needs_ram">Needs more than 2 GB of memory</string>
+    <string name="resnote_ram">This device has 2 GB of memory: 4x and 8x will run out of memory and close the game, and 2x runs below full speed in most games.</string>
     <string name="resnote_gpu4x">On this device 4x and higher can run below full speed in heavier games. 2x with the Sharp look is almost as crisp.</string>
     <string name="resnote_gpu8x">On this device 8x runs below full speed in most games. 4x holds full speed.</string>
     <string name="resnote_gpu8x_heavier">On this device 8x can run below full speed in heavier games.</string>
@@ -2875,9 +2957,9 @@
     <!-- Settings › On screen › Stats choices (StatsMode). -->
     <string name="onscreen_choice_stats_off_detail">Nothing over the game</string>
     <string name="onscreen_choice_stats_simple">Simple</string>
-    <string name="onscreen_choice_stats_simple_detail">FPS and speed, one line</string>
+    <string name="onscreen_choice_stats_simple_detail">FPS, VPS and speed</string>
     <string name="onscreen_choice_stats_full">Full</string>
-    <string name="onscreen_choice_stats_full_detail">Speed, frame times, load, battery, heat, RAM, device</string>
+    <string name="onscreen_choice_stats_full_detail">Speed, frame times, load, battery, heat, device</string>
     <string name="onscreen_choice_stats_custom">Custom</string>
     <string name="onscreen_choice_stats_custom_detail">The lines you pick</string>
 
@@ -2888,17 +2970,11 @@
     <string name="onscreen_choice_corner_bottom_left">Bottom left</string>
 
     <!-- Settings › On screen › Size choices (StatsSize). -->
+    <string name="onscreen_choice_size_xsmall">Extra small</string>
     <string name="onscreen_choice_size_small">Small</string>
     <string name="onscreen_choice_size_medium">Medium</string>
     <string name="onscreen_choice_size_large">Large</string>
 
-    <!-- Settings › On screen › Layout choices (StatsLayout). -->
-    <string name="onscreen_choice_layout_auto">Auto</string>
-    <string name="onscreen_choice_layout_auto_detail">Down the side when the picture leaves room, else in the corner</string>
-    <string name="onscreen_choice_layout_side">Down the side</string>
-    <string name="onscreen_choice_layout_side_detail">One stat a line</string>
-    <string name="onscreen_choice_layout_corner">In the corner</string>
-    <string name="onscreen_choice_layout_corner_detail">Several stats a line</string>
 
     <!-- Settings › On screen › Graph choices (StatsGraph). -->
     <string name="onscreen_choice_graph_line">Line</string>
@@ -3266,6 +3342,9 @@
 
     <!-- In game: netplay. -->
     <string name="ingame_netplay_label">Netplay</string>
+    <string name="ingame_netplay_room_label">Netplay room</string>
+    <string name="ingame_netplay_codes_off">Cheats and codes are off</string>
+    <string name="ingame_netplay_same_game">Everyone plays the same game</string>
     <string name="netplay_player">Player %1$d</string>
     <!-- Between the players' numbers before the last ("1, 2 and 4"). -->
     <string name="netplay_list_separator">", "</string>
@@ -3354,6 +3433,8 @@
     <string name="pause_restart_casual_line">Keeps where you are · unlocks count as Casual for this play</string>
     <string name="pause_restart_now">Restart now</string>
     <string name="pause_restart_now_line">Keeps where you are, then starts again from there.</string>
+    <string name="pause_restart_pak_off_text">Turning the Expansion Pak off starts the game fresh. Progress since your last in-game save is lost. Later keeps it on until you next start fresh.</string>
+    <string name="pause_restart_fresh">Restart fresh</string>
 
     <!-- The slot picker (Save state / Load state). -->
     <string name="pause_slot_made_on_quit">Made when you quit</string>
@@ -4350,4 +4431,5 @@
     <string name="prepgfx_count">%1$d of %2$d</string>
     <string name="prepgfx_left">About %1$d s left</string>
     <string name="prepgfx_starting">Starting</string>
+    <string name="prepgfx_quit">Quit</string>
 </resources>
