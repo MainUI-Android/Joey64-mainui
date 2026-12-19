@@ -63,6 +63,21 @@ data class BackupInfo(val madeAt: Long, val parts: Set<BackupPart>, val saves: I
  * replaces files with the same name and leaves the rest. Blocking: call it off the main thread.
  */
 object AppBackup {
+    // Only app-private files. Never unlink the destination to retry a failed replacement.
+    // The caller owns the input, which may be positioned inside a multi-entry archive.
+    internal fun restoreSetting(target: File, input: InputStream) {
+        val parent = requireNotNull(target.parentFile)
+        parent.mkdirs()
+        val part = File.createTempFile("restore-", ".part", parent)
+        try {
+            part.outputStream().use { input.copyTo(it) }
+            java.nio.file.Files.move(part.toPath(), target.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            part.delete()
+        }
+    }
+
     private const val TAG = "Joey64Backup"
     const val MANIFEST = "joey64-backup.json"
     /** The 64DD BIOS goes with the saves: a restored disk save needs it to start. */
@@ -102,10 +117,25 @@ object AppBackup {
     fun fileName(now: Long = System.currentTimeMillis()) =
         "Joey64 backup " + java.text.SimpleDateFormat("yyyy-MM-dd HHmm", java.util.Locale.US).format(java.util.Date(now)) + ".zip"
 
+    internal fun appendFile(zip: ZipOutputStream, file: ZipEntry, input: InputStream?, expected: Long) {
+        if (input == null) throw IOException("Missing backup source")
+        input.use {
+            zip.putNextEntry(file)
+            val copied = it.copyTo(zip)
+            // A provider may report zero when it cannot supply a length.
+            if ((expected > 0 && copied != expected) ||
+                (copied == 0L && ManualArchive.requiresContent(file.name)))
+                throw IOException("Incomplete backup source")
+            zip.closeEntry()
+        }
+    }
+
     /** The Transfer Pak's Game Boy copies in [data]'s saves/transferpak/ (GameBoyFiles.COPY_DIR), as paths. */
-    internal fun gbCopies(data: FileSpace): List<List<String>> {
+    internal fun gbCopies(data: FileSpace) = gbEntries(data).map { it.first }
+
+    private fun gbEntries(data: FileSpace): List<Pair<List<String>, Long>> {
         val dir = listOf(DataKind.Saves.dir, com.joeysretro.joey64.controls.GameBoyFiles.COPY_DIR)
-        return data.list(dir).filter { !it.isDir && (it.name.endsWith(".srm") || it.name == com.joeysretro.joey64.controls.GameBoyFiles.PORTS) }.map { dir + it.name }
+        return data.list(dir).filter { !it.isDir && (it.name.endsWith(".srm") || it.name == com.joeysretro.joey64.controls.GameBoyFiles.PORTS) }.map { (dir + it.name) to it.size }
     }
 
     /** A backup entry's path segments ("data", "saves", "transferpak", "<game>.srm") that is a Game Boy copy. */
@@ -134,15 +164,15 @@ object AppBackup {
             zip.setLevel(1)
             fun entry(name: String) = ZipEntry(name).apply { time = madeAt }
             fun put(name: String, bytes: ByteArray) { zip.putNextEntry(entry(name)); zip.write(bytes); zip.closeEntry(); onFile(++n) }
-            fun putStream(name: String, input: InputStream?) {
-                input ?: return
-                zip.putNextEntry(entry(name)); input.use { it.copyTo(zip) }; zip.closeEntry(); onFile(++n)
+            fun putStream(name: String, size: Long, input: InputStream?) {
+                appendFile(zip, entry(name), input, size)
+                onFile(++n)
             }
             put(MANIFEST, info.toJson().toString(1).toByteArray())
-            for ((k, files) in saveFiles) for (f in files) putStream("data/${k.dir}/${f.name}", data.openRead(listOf(k.dir, f.name)))
+            for ((k, files) in saveFiles) for (f in files) putStream("data/${k.dir}/${f.name}", f.size, data.openRead(listOf(k.dir, f.name)))
             // The Transfer Pak's Game Boy copies, in their own folder in saves/ (GameBoyFiles.COPY_DIR).
-            if (BackupPart.Saves in parts) for (path in gbCopies(data)) putStream("data/" + path.joinToString("/"), data.openRead(path))
-            for (f in shots) putStream("data/${DataKind.Screenshots.dir}/${f.name}", data.openRead(listOf(DataKind.Screenshots.dir, f.name)))
+            if (BackupPart.Saves in parts) for ((path, size) in gbEntries(data)) putStream("data/" + path.joinToString("/"), size, data.openRead(path))
+            for (f in shots) putStream("data/${DataKind.Screenshots.dir}/${f.name}", f.size, data.openRead(listOf(DataKind.Screenshots.dir, f.name)))
             if (BackupPart.Settings in parts) {
                 for (dir in SETTINGS_DIRS) {
                     val root = File(context.filesDir, dir)
@@ -156,10 +186,10 @@ object AppBackup {
                             // seen.txt whole: restored to the same model, a built-in pad set to None stays seen (left out, its first
                             // press after a restore could give it a free player); on another model it's joined with that device's
                             // (carryControls), where this device's built-in pads never take a player anyway.
-                            putStream("files/$rel", f.inputStream())
+                            putStream("files/$rel", f.length(), f.inputStream())
                         }
                 }
-                if (withCheats) for (f in kindFiles(DataKind.Cheats)) putStream("data/${DataKind.Cheats.dir}/${f.name}", data.openRead(listOf(DataKind.Cheats.dir, f.name)))
+                if (withCheats) for (f in kindFiles(DataKind.Cheats)) putStream("data/${DataKind.Cheats.dir}/${f.name}", f.size, data.openRead(listOf(DataKind.Cheats.dir, f.name)))
                 for (p in PREFS) put("prefs/$p.json", prefsToJson(context.getSharedPreferences(p, Context.MODE_PRIVATE).all).toString(1).toByteArray())
                 val s = SettingsStore(context).settings.first()
                 put("launcher.json", JSONObject().apply {
@@ -182,29 +212,31 @@ object AppBackup {
     }
 
     /**
-     * True when the zip in [bytes] has the manifest and every entry reads to its end with the right CRC, so a copy
-     * cut short isn't brought in half (SettingsMirror).
+     * Check both the directory and every local entry before mirrored deletions are allowed.
+     * ZipInputStream alone reports normal EOF when a transfer stops between complete entries.
      */
-    fun readsWhole(bytes: ByteArray): Boolean = try {
-        ZipInputStream(bytes.inputStream()).use { zip ->
-            var manifest = false
-            val buf = ByteArray(16 * 1024)
-            var e = zip.nextEntry
-            while (e != null) {
-                if (e.name == MANIFEST) manifest = true
-                while (zip.read(buf) >= 0) {}
-                e = zip.nextEntry
+    internal fun readsWhole(file: File): Boolean = try {
+        java.util.zip.ZipFile(file).use { directory ->
+            ZipInputStream(file.inputStream().buffered()).use { zip ->
+                val seen = HashSet<String>()
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (!seen.add(entry.name)) return false
+                    val expected = directory.getEntry(entry.name) ?: return false
+                    while (zip.read(buf) >= 0) {}
+                    if (entry.crc != expected.crc || entry.size != expected.size) return false
+                }
+                MANIFEST in seen && seen.size == directory.size()
             }
-            manifest
         }
     } catch (e: Exception) { false }
 
     /** The backup's manifest (the first entry), or null when [input] isn't a Joey64 backup. */
     fun info(input: InputStream): BackupInfo? = try {
         ZipInputStream(input.buffered()).use { zip ->
-            var e = zip.nextEntry
-            while (e != null && e.name != MANIFEST) e = zip.nextEntry
-            if (e == null) null else BackupInfo.fromJson(JSONObject(zip.readBytes().decodeToString()))
+            if (zip.nextEntry?.name != MANIFEST) null
+            else BackupInfo.fromJson(JSONObject(com.joeysretro.joey64.Capped.text(zip, 64L * 1024, MANIFEST)))
         }
     } catch (e: Exception) { JLog.e(TAG, "not a backup: $e"); null }
 
@@ -265,10 +297,7 @@ object AppBackup {
                         BackupPart.Settings !in parts -> {}
                         seg.size >= 3 && seg[0] == "files" && settingsFile(seg.drop(1).joinToString("/")) -> {
                             val f = seg.drop(1).fold(context.filesDir) { d, s -> File(d, s) }
-                            f.parentFile?.mkdirs()
-                            val part = File(f.parentFile, f.name + ".part")
-                            part.outputStream().use { zip.copyTo(it) }
-                            if (!part.renameTo(f)) { f.delete(); if (!part.renameTo(f)) throw IOException("can't put $name in place") }
+                            restoreSetting(f, zip)
                             onFile(++n)
                         }
                         seg.size == 2 && seg[0] == "prefs" && seg[1].removeSuffix(".json") in PREFS -> {
@@ -326,10 +355,7 @@ object AppBackup {
         fun local(rel: String) = File(files, rel).takeIf { it.isFile }
         fun json(b: ByteArray?) = b?.let { runCatching { JSONObject(it.decodeToString()) }.getOrNull() }
         fun put(rel: String, bytes: ByteArray) {
-            val f = File(files, rel); f.parentFile?.mkdirs()
-            val part = File(f.parentFile, f.name + ".part")
-            part.writeBytes(bytes)
-            if (!part.renameTo(f)) { f.delete(); if (!part.renameTo(f)) throw IOException("can't put $rel in place") }
+            restoreSetting(File(files, rel), bytes.inputStream())
         }
         var n = 0
         val localAll = json(local(CONTROLS_ALL)?.readBytes())

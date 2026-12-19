@@ -33,11 +33,11 @@ data class MoveResult(
     val alreadyThere: Int,
     /** A different file with the same name is in the new place: both kept, the old one left where it was. */
     val conflicts: List<String>,
-    /** Couldn't be copied (no space, permission gone, ...): left where it was. */
+    /** Couldn't be copied or removed from the old place (no space, permission gone, ...). */
     val failed: List<String>,
     /**
      * Saves of the same name already in the new place, kept in its `backups/` before Joey64's own took their place
-     * ([DataMover.settleSaves]); counted in [moved] too.
+     * ([DataMover.settleSaves]); also counted in [moved] when the old copy was removed.
      */
     val keptAside: Int = 0,
 ) {
@@ -60,13 +60,22 @@ data class MoveResult(
 object DataMover {
     const val PART_SUFFIX = FileCopy.PART_SUFFIX
 
+    // Only DirSpace has a non-recursive directory delete. A document provider can return
+    // partial or empty listings repeatedly, and deleting a document tree takes unseen saves too.
+    private fun FileSpace.pruneEmpty(path: List<String>) {
+        if (this is DirSpace && list(path).isEmpty()) delete(path)
+    }
+
     fun move(from: FileSpace, to: FileSpace, kinds: Collection<DataKind> = DataKind.entries): MoveResult {
         var moved = 0
         var already = 0
         val conflicts = ArrayList<String>()
         val failed = ArrayList<String>()
 
+        val transferredPacks = mutableSetOf<String>()
+
         fun moveFile(path: List<String>, shown: String) {
+            val before = moved + already
             when {
                 to.exists(path) -> {
                     if (FileCopy.sameContent(from, path, to, path)) {
@@ -77,11 +86,11 @@ object DataMover {
                     if (from.delete(path)) moved++ else failed += shown
                 } else failed += shown
             }
+            if (moved + already > before && path.size == 2 && path.first() == DataKind.Textures.dir &&
+                path.last().endsWith(".hts", ignoreCase = true)) transferredPacks += path.last()
         }
 
-        // A folder is deleted only when its listing showed entries that then all moved (settings audit 2026-12-10, DF1):
-        // a provider whose listings came back empty (the Duo, 2026-12-08) made every folder look empty, and each was
-        // deleted whole with everything still in it. An empty folder that was empty from the start stays.
+        // Preserve directories that were empty from the start.
         fun walk(dir: List<String>): Boolean {
             val entries = from.list(dir)
             val names = entries.mapTo(HashSet()) { it.name }
@@ -93,7 +102,7 @@ object DataMover {
                     // it stays in files/ and doesn't move (code audit 4, C-M4).
                     e.isDir && path == DataKind.RING -> Unit
                     e.isDir -> {
-                        if (walk(path) && from.list(path).isEmpty()) from.delete(path)
+                        if (walk(path)) from.pruneEmpty(path)
                     }
                     // A copy this move left half done in the old place is junk.
                     e.name.endsWith(PART_SUFFIX) -> from.delete(path)
@@ -116,7 +125,14 @@ object DataMover {
 
         for (kind in kinds) {
             val root = listOf(kind.dir)
-            if (walk(root) && from.list(root).isEmpty()) from.delete(root)
+            val hadEntries = walk(root)
+            if (kind == DataKind.Textures && PackMetadata.path.joinToString("/") in conflicts &&
+                PackMetadata.combine(from, to, transferredPacks)) {
+                val file = PackMetadata.path.joinToString("/")
+                conflicts.remove(file)
+                if (from.delete(PackMetadata.path)) moved++ else failed += file
+            }
+            if (hadEntries) from.pruneEmpty(root)
         }
         return MoveResult(moved, already, conflicts, failed)
     }
@@ -137,6 +153,12 @@ object DataMover {
         var kept = 0
         var joined = 0
         val left = ArrayList<String>()
+        // A successful write doesn't guarantee the provider let us remove the source.
+        // DataFolderMove needs these failures to keep the old tree grant and warn the user.
+        val retained = ArrayList<String>()
+        fun removeSource(path: List<String>, shown: String) {
+            if (!from.delete(path)) retained += shown
+        }
         for (shown in res.conflicts) {
             val path = shown.split("/")
             // The Transfer Pak's copy names: both folders' notes merged (GameBoyFiles.mergePorts), newest line winning.
@@ -150,7 +172,7 @@ object DataMover {
                     a != null && b != null &&
                         FileCopy.writeChecked(gbf.portsText(gbf.mergePorts(gbf.parsePorts(a), gbf.parsePorts(b))).toByteArray().inputStream(), to, path)
                 } catch (e: Exception) { false }
-                if (merged) { joined++; from.delete(path); continue }
+                if (merged) { joined++; removeSource(path, shown); continue }
             }
             // Save RAM and disk saves in saves/, and the Transfer Pak's Game Boy copies in saves/transferpak/.
             val save = path[0] == DataKind.Saves.dir && (path.size == 2 && com.joeysretro.joey64.saves.SaveBackups.isSaveFile(path[1]) ||
@@ -158,7 +180,7 @@ object DataMover {
             val name = path.drop(1).joinToString("/")
             if (save && com.joeysretro.joey64.saves.SaveBackups.keepAside(to, name, now) && FileCopy.replaceChecked(from, path, to, path)) {
                 kept++
-                from.delete(path)
+                removeSource(path, shown)
                 continue
             }
             left += shown
@@ -169,8 +191,9 @@ object DataMover {
         // The Transfer Pak's folder first, when one of its files was settled here (as for saves/: only a folder whose
         // listed files moved, never one a listing showed empty from the start).
         val gbDir = saves + com.joeysretro.joey64.controls.GameBoyFiles.COPY_DIR
-        if (res.conflicts.any { it.split("/").let { p -> p.size == 3 && p.take(2) == gbDir } && it !in left } && from.list(gbDir).isEmpty()) from.delete(gbDir)
-        if (from.list(saves).isEmpty()) from.delete(saves)
-        return res.copy(moved = res.moved + kept + joined, conflicts = left, keptAside = res.keptAside + kept)
+        if (res.conflicts.any { it.split("/").let { p -> p.size == 3 && p.take(2) == gbDir } && it !in left }) from.pruneEmpty(gbDir)
+        from.pruneEmpty(saves)
+        return res.copy(moved = res.moved + kept + joined - retained.size, conflicts = left,
+            failed = res.failed + retained, keptAside = res.keptAside + kept)
     }
 }

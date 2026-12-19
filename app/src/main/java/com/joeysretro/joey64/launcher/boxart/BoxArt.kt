@@ -79,12 +79,10 @@ class BoxArt(private val context: Context, private val db: LibraryDb) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // A bounds-only decode always returns null; the size is in [bounds].
         (r.openInputStream(uri) ?: throw IOException("can't open $uri")).use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0) throw IOException("not an image")
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= CUSTOM_WIDTH) sample *= 2
+        val sample = customSample(bounds.outWidth, bounds.outHeight)
         val decoded = r.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
             ?: throw IOException("not an image")
-        val bmp = if (decoded.width > CUSTOM_WIDTH) Bitmap.createScaledBitmap(decoded, CUSTOM_WIDTH, decoded.height * CUSTOM_WIDTH / decoded.width, true)
+        val bmp = if (decoded.width > CUSTOM_WIDTH) Bitmap.createScaledBitmap(decoded, CUSTOM_WIDTH, customHeight(decoded.width, decoded.height), true)
             .also { decoded.recycle() } else decoded
         val to = customFile(md5)
         to.parentFile?.mkdirs()
@@ -156,16 +154,16 @@ class BoxArt(private val context: Context, private val db: LibraryDb) {
         db.retryNone(listed, installed).takeIf { it > 0 }?.let { JLog.i(TAG, "box art: $it games without a cover are listed in fixes.tsv now, looking them up again") }
         val ours = joeyCovers(now, onCover)
         val todo = db.artToLookUp(now - RETRY_NONE_MS)
-        if (todo.isEmpty()) return Outcome.Done(ours, 0, 0)
+        val run = CoverRun(ours, todo.size)
+        if (todo.isEmpty()) return run.done()
         if (!ScreenScraper.usable) {
             JLog.w(TAG, "box art: this build has no ScreenScraper login (local.properties), ${todo.size} games not looked up")
-            return Outcome.Done(0, 0, 0)
+            return run.done()
         }
         File(dir, "listing.txt").delete() // libretro's cover listing, no longer used
         val table = BoxArtTable.get(context)
         val fixes = BoxArtFixes.get(context)
         dir.mkdirs()
-        var found = ours; var none = 0; var failed = 0; var busy = 0
         for ((i, g) in todo.withIndex()) {
             coroutineContext.ensureActive()
             onProgress(i, todo.size)
@@ -181,19 +179,33 @@ class BoxArt(private val context: Context, private val db: LibraryDb) {
             }
             if (r != Result.Offline) onNoAnswer(false)
             when (r) {
-                Result.Found -> { found++; onCover() }
-                Result.None -> none++
-                Result.Failed -> failed++
-                Result.Busy -> { busy = todo.size - found - none - failed; break }
+                Result.Found -> { run.downloaded++; onCover() }
+                Result.None -> run.none++
+                Result.Failed -> run.failed++
+                Result.Busy -> { run.busyAt(i); break }
                 Result.Offline -> {
-                    JLog.w(TAG, "box art: offline after $found covers")
-                    return if (found == 0) Outcome.Offline else Outcome.Done(found, none, failed)
+                    val done = run.done()
+                    JLog.w(TAG, "box art: offline after ${done.found} covers")
+                    return if (done.found == 0) Outcome.Offline else done
                 }
             }
         }
-        JLog.i(TAG, "box art: ${todo.size} to look up, ${found - ours} downloaded ($ours of Joey64's own before), $none without a cover, $failed failed, $busy left for later (busy), " +
+        JLog.i(TAG, "box art: ${todo.size} to look up, ${run.downloaded} downloaded ($ours of Joey64's own before), ${run.none} without a cover, ${run.failed} failed, ${run.remaining} left for later (busy), " +
             "${SystemClock.elapsedRealtime() - t0} ms")
-        return Outcome.Done(found, none, failed, busy = busy > 0)
+        return run.done()
+    }
+
+    internal class CoverRun(private val ours: Int, private val total: Int) {
+        var downloaded = 0
+        var none = 0
+        var failed = 0
+        var remaining = 0
+            private set
+
+        // The current lookup still needs a retry. Our own covers were never in this list.
+        fun busyAt(index: Int) { remaining = total - index }
+
+        fun done() = Outcome.Done(ours + downloaded, none, failed, busy = remaining > 0)
     }
 
     /**
@@ -394,5 +406,16 @@ class BoxArt(private val context: Context, private val db: LibraryDb) {
         private const val TAG = "Joey64BoxArt"
         private const val RETRY_NONE_MS = 7 * 24 * 3600_000L
         private const val CUSTOM_WIDTH = 1024
+
+        /** Keep the usual width for photos, but also bound tall screenshots before allocating a bitmap. */
+        internal fun customSample(width: Int, height: Int): Int {
+            if (width <= 0 || height <= 0) throw IOException("not an image")
+            var sample = 1
+            while (width / sample >= 2 * CUSTOM_WIDTH || height.toLong() > KEEP_MAX_SIDE.toLong() * sample) sample *= 2
+            return sample
+        }
+
+        internal fun customHeight(width: Int, height: Int): Int =
+            (height.toLong() * CUSTOM_WIDTH / width).coerceAtLeast(1L).toInt()
     }
 }
