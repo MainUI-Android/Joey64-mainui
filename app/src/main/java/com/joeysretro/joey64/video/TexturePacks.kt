@@ -113,6 +113,23 @@ object TexPacks {
                 addedAt = o?.optLong("addedAt")?.takeIf { it > 0 } ?: e.modified, kept = e.name)
         }
 
+    // keptName writes collision copies with " (2)", " (3)", ... before the .hts extension.
+    private val numberedHts = Regex("""_HIRESTEXTURES \((?:[2-9]|[1-9][0-9]+)\)\.hts\z""", RegexOption.IGNORE_CASE)
+
+    private fun fileGame(file: String, htc: Boolean): String? {
+        val suffix = if (htc) HTC_SUFFIX else SUFFIX
+        if (file.endsWith(suffix, ignoreCase = true)) return file.dropLast(suffix.length).takeIf { it.isNotEmpty() }
+        if (htc || !file.endsWith(").hts", ignoreCase = true)) return null
+        val marker = numberedHts.find(file) ?: return null
+        return file.substring(0, marker.range.first).takeIf { it.isNotBlank() }
+    }
+
+    internal fun pickedFile(key: String, file: String, size: Long): TexPack? {
+        val htc = file.endsWith(HTC_SUFFIX, ignoreCase = true)
+        val game = fileGame(file, htc) ?: return null
+        return TexPack(key, key, game, game, file, size, png = false, htc = htc)
+    }
+
     /** One file the scan saw: its path below the pack folder (folder names, then its own), document id, and size. */
     data class Seen(val path: List<String>, val docId: String, val size: Long)
 
@@ -123,15 +140,11 @@ object TexPacks {
     fun find(seen: List<Seen>, folder: String, docUri: (String) -> String, dirUri: (List<String>) -> String?): List<TexPack> {
         val out = ArrayList<TexPack>()
         for (s in seen) {
-            if (!s.path.last().endsWith(SUFFIX, ignoreCase = true)) continue
-            val name = s.path.last().dropLast(SUFFIX.length)
-            if (name.isEmpty()) continue
+            val name = fileGame(s.path.last(), htc = false) ?: continue
             out.add(TexPack(docUri(s.docId), folder, name, s.path.dropLast(1).lastOrNull() ?: name, s.path.last(), s.size, png = false))
         }
         for (s in seen) {
-            if (!s.path.last().endsWith(HTC_SUFFIX, ignoreCase = true)) continue
-            val name = s.path.last().dropLast(HTC_SUFFIX.length)
-            if (name.isEmpty()) continue
+            val name = fileGame(s.path.last(), htc = true) ?: continue
             out.add(TexPack(docUri(s.docId), folder, name, s.path.dropLast(1).lastOrNull() ?: name, s.path.last(), s.size, png = false, htc = true))
         }
         // PNG packs: the folder named as the PNGs' NAME, nearest above them.
@@ -314,7 +327,8 @@ object TexPacks {
  * pack's copy: a .hts copied or taken out, or made from PNGs or a .htc; a PNG copy meanwhile),
  * `shots/` (each game's pictures, with and without its pack) and `run/` (the game screen's links to the open .hts).
  */
-class TexPackStore(private val context: Context) {
+class TexPackStore(private val context: Context,
+                   private val selectedTree: () -> String? = { DataFolders.treeUri(context) }) {
     val dir = File(context.filesDir, "video/texpacks")
     private val foldersFile = File(dir, "folders.json")
     private val indexFile = File(dir, "index.json")
@@ -343,7 +357,7 @@ class TexPackStore(private val context: Context) {
 
     /** The picked data folder's storage name and free room, or null with Joey64's own storage (item 15, 2026-12-08). */
     private fun dataPlace(): Pair<String, Long?>? {
-        val tree = com.joeysretro.joey64.launcher.storage.DataFolders.treeUri(context) ?: return null
+        val tree = selectedTree() ?: return null
         val p = try { com.joeysretro.joey64.saves.NoSpace.placeOf(context, android.net.Uri.parse(tree)) } catch (e: Exception) { return null }
         return p.name to p.free
     }
@@ -378,10 +392,9 @@ class TexPackStore(private val context: Context) {
                     found.addAll(inIt)
                 }
                 else -> {
-                    val htc = n.endsWith(TexPacks.HTC_SUFFIX, ignoreCase = true)
-                    val suffix = if (htc) TexPacks.HTC_SUFFIX else TexPacks.SUFFIX
-                    if (!n.endsWith(suffix, ignoreCase = true) || n.length == suffix.length) leftOut.add(n to TexFail(TexFail.Reason.NotAPackFile))
-                    else n.dropLast(suffix.length).let { pn -> found.add(TexPack(key, key, pn, pn, n, size, png = false, htc = htc)) }
+                    val pack = TexPacks.pickedFile(key, n, size)
+                    if (pack == null) leftOut.add(n to TexFail(TexFail.Reason.NotAPackFile))
+                    else found.add(pack)
                 }
             }
         } else {
@@ -758,7 +771,7 @@ class TexPackStore(private val context: Context) {
 
     /** [p] is made (and past its LZ4 pass) in conv/ while a data folder is picked: it moves to the folder's textures/. */
     fun needsKeep(p: TexPack): Boolean = p.kept == null && p.converts && !needsRepack(p) &&
-        converted(p)?.let { TexPacks.htsWhole(it) } == true && !DataFolders.current(context).isInternal
+        converted(p)?.let { TexPacks.htsWhole(it) } == true && selectedTree() != null
 
     /** A free name in textures/ for [p]: `<pack name>_HIRESTEXTURES.hts`, else `... (2).hts` and on. */
     fun keptName(space: com.joeysretro.joey64.launcher.storage.FileSpace, p: TexPack, size: Long, same: (String) -> Boolean): String {
@@ -774,13 +787,12 @@ class TexPackStore(private val context: Context) {
     }
 
     /** [p] is now played from textures/[name]: the list says so, the sidecar keeps its names, and its conv/ copy goes. */
-    @Synchronized fun markKept(p: TexPack, name: String, size: Long) {
-        val list = index() ?: return
-        writeIndex(list.map { if (it.id == p.id) it.copy(kept = name, size = size) else it })
-        writeSidecar { o -> o.put(name, JSONObject().put("shown", p.shown).put("packName", p.packName)
-            .put("addedFrom", p.source).put("addedAt", p.addedAt)) }
+    @Synchronized fun markKept(p: TexPack, name: String, size: Long,
+                               destination: com.joeysretro.joey64.launcher.storage.FileSpace): Boolean {
+        if (!recordKeptPack(p, name, size, destination, sidecarName, ::index, ::writeIndex)) return false
         convDir(p).deleteRecursively()
         JLog.i(TAG, "texture packs: ${p.shown} moved to the data folder as textures/$name")
+        return true
     }
 
     private val sidecarName = "joey64-packs.json"
@@ -789,15 +801,6 @@ class TexPackStore(private val context: Context) {
     private fun readSidecar(space: com.joeysretro.joey64.launcher.storage.FileSpace): JSONObject? = try {
         space.openRead(listOf(DataKind.Textures.dir, sidecarName))?.use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
     } catch (e: Exception) { null }
-
-    private fun writeSidecar(change: (JSONObject) -> Unit) {
-        try {
-            val space = DataFolders.current(context).space
-            val o = readSidecar(space) ?: JSONObject()
-            change(o)
-            com.joeysretro.joey64.launcher.storage.FileCopy.writeChecked(o.toString(1).byteInputStream(), space, listOf(DataKind.Textures.dir, sidecarName))
-        } catch (e: Exception) { JLog.w(TAG, "texture packs: can't write textures/$sidecarName: $e") }
-    }
 
     /** Remove: the kept file goes from textures/, and its sidecar line. */
     private fun unkeep(name: String): Boolean = try {

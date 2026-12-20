@@ -525,9 +525,11 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
         // With the box art and achievements: parallel-RDP's pipelines for this GPU, once per driver (no UI; video/PipelineWarmup).
         // The library's per-game pipeline records first (debug feed only for now), so the warm-up compiles them too.
         val headerKeys = _all.value.orEmpty().map { it.headerKey }
+        // And the games with a per-game driver rule, for the second-driver warm-up (none in most libraries).
+        val md5s = _all.value?.map { it.md5 }
         viewModelScope.launch(Dispatchers.IO) {
             try { com.joeysretro.joey64.video.PipelineRecords.prefetch(getApplication(), headerKeys) } catch (e: Exception) { JLog.w("Joey64Warm", "pipeline records: $e") }
-            com.joeysretro.joey64.video.PipelineWarmup.kick(getApplication())
+            com.joeysretro.joey64.video.PipelineWarmup.kick(getApplication(), md5s)
         }
         // Settings can suspend. A different scan or network callback can start a job meanwhile.
         val s = settings.settings.first()
@@ -707,10 +709,10 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
         viewModelScope.launch(Dispatchers.IO) {
             val app = getApplication<Application>()
             if (com.joeysretro.joey64.MainActivity.gameRunning) return@launch
-            val r = GameStates.Recovery.find(app) ?: run { _recovery.value = null; return@launch }
-            // A recovery state means the game didn't end cleanly (a crash, or Android ending it): a save RAM the crash
-            // flush wrote is newer than a picked data folder's copy, so it goes there now, not at the game's next start.
+            // A crash can flush SRAM even with recovery states disabled. Check working copies on IO
+            // before deciding whether there is a recovery card to show.
             try { com.joeysretro.joey64.launcher.storage.SrmSync.pushAll(app) } catch (e: Exception) { JLog.e(TAG, "recovery: can't push the saves: $e") }
+            val r = GameStates.Recovery.find(app) ?: run { _recovery.value = null; return@launch }
             val game = db.gameWithFile(r.saveName, GameStates::saveNameOf)
             if (game == null) {
                 // A game a frontend started, or one no longer in the ROM folders: the launcher can't start it.
@@ -1850,7 +1852,11 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
     suspend fun look(tree: Uri): FolderLook = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()
         val t0 = android.os.SystemClock.elapsedRealtime()
-        val files = RomFolders.scan(app.contentResolver, tree)
+        // Match the actual scanner when a provider exposes only some children.
+        // A partial walk with no games cannot establish that the folder is empty.
+        val kept = HashSet<String>()
+        val skips = RomFolders.Skips()
+        val files = RomFolders.scan(app.contentResolver, tree, kept, skips)
         // Names alone count any zip; a few bytes of each say which are N64 games, 6 at a time.
         val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
         val roms = try {
@@ -1872,6 +1878,8 @@ class LibraryModel(app: Application, private val saved: SavedStateHandle) : Andr
         } finally {
             pool.shutdown()
         }
+        if (roms.isEmpty() && (skips.incompleteTree || kept.isNotEmpty()))
+            throw java.io.IOException("could not check every ROM folder")
         JLog.i(TAG, "look: ${roms.size} of ${files.size} files are N64 games, ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         val name = FolderNames.of(app, tree)
         // The N64 folder the scan went into, when there is one ("ROMs" picked, "n64" inside).

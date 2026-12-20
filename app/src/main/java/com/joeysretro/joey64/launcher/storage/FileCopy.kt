@@ -83,22 +83,27 @@ object FileCopy {
     }
 
     private fun writePart(from: FileSpace, fromPath: List<String>, to: FileSpace, toPath: List<String>): List<String>? {
-        val input = try { from.openRead(fromPath) } catch (e: Exception) { null } ?: return null
-        return input.use { writePartFrom(it, to, toPath) }
+        return try {
+            val size = from.entry(fromPath)?.size ?: 0L
+            from.openRead(fromPath)?.use { writePartFrom(it, to, toPath, size) }
+        } catch (_: Exception) { null }
     }
 
-    /** Writes [i] to a temporary file next to [toPath] and reads it back; its path, or null (nothing left behind). Leaves [i] open. */
     /**
      * [input] written to [toPath] only when no file is there (checked after the write, on a fresh listing): never replaces
      * one, so a stale listing can't put this copy over another device's. False when written nowhere.
      */
-    fun createChecked(input: InputStream, to: FileSpace, toPath: List<String>): Boolean {
-        val part = writePartFrom(input, to, toPath) ?: return false
+    fun createChecked(input: InputStream, to: FileSpace, toPath: List<String>): Boolean =
+        createChecked(input, to, toPath, 0L)
+
+    /** Check the independent source length before publishing, even if two truncated reads agree. */
+    internal fun createChecked(input: InputStream, to: FileSpace, toPath: List<String>, expectedSize: Long): Boolean {
+        val part = writePartFrom(input, to, toPath, expectedSize) ?: return false
         if (!to.exists(toPath) && to.rename(part, toPath.last())) return true
         to.delete(part); return false
     }
 
-    private fun writePartFrom(i: InputStream, to: FileSpace, toPath: List<String>): List<String>? {
+    private fun writePartFrom(i: InputStream, to: FileSpace, toPath: List<String>, expectedSize: Long = 0L): List<String>? {
         val part = sibling(toPath, PART_SUFFIX)
         return try {
             to.delete(part)
@@ -110,13 +115,14 @@ object FileCopy {
                     while (true) {
                         val n = i.read(buf)
                         if (n < 0) break
+                        if (expectedSize > 0 && n > expectedSize - length) throw java.io.IOException("source grew")
                         crc.update(buf, 0, n)
                         o.write(buf, 0, n)
                         length += n
                     }
                 }
             }
-            if (!matches(to, part, crc.value, length)) {
+            if ((expectedSize > 0 && length != expectedSize) || !matches(to, part, crc.value, length)) {
                 to.delete(part)
                 return null
             }
@@ -152,18 +158,26 @@ object FileCopy {
         val source = a.openRead(pathA) ?: return false
         return source.use { x ->
             val target = b.openRead(pathB) ?: return false
-            target.use { y -> streamsEqual(x, y) }
+            target.use { y ->
+                // Matching prefixes are not proof when either provider stopped early.
+                val sizeA = a.entry(pathA)?.size ?: 0L
+                val sizeB = b.entry(pathB)?.size ?: 0L
+                if (sizeA > 0 && sizeB > 0 && sizeA != sizeB) return false
+                streamsEqual(x, y, maxOf(sizeA, sizeB))
+            }
         }
     }
 
-    private fun streamsEqual(a: InputStream, b: InputStream): Boolean {
+    private fun streamsEqual(a: InputStream, b: InputStream, expectedSize: Long): Boolean {
+        var count = 0L
         val ba = ByteArray(64 * 1024)
         val bb = ByteArray(64 * 1024)
         while (true) {
             val na = a.readNBytesCompat(ba)
             val nb = b.readNBytesCompat(bb)
             if (na != nb) return false
-            if (na == 0) return true
+            if (na == 0) return expectedSize <= 0 || count == expectedSize
+            count += na
             for (i in 0 until na) if (ba[i] != bb[i]) return false
         }
     }

@@ -123,11 +123,17 @@ internal fun SlangPopup(ctx: PictureCtx, onPage: (PicPage?) -> Unit) {
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
-            val old = store.folder()?.uri
-            store.setFolder(uri); folder = store.folder(); version++
-            // The folder before gives its read grant back unless another setting still uses it (Android caps them).
-            if (old != null && old != uri.toString()) scope.launch(Dispatchers.IO) {
-                com.joeysretro.joey64.launcher.storage.RomFolders.releaseIfUnused(context.applicationContext, old)
+            scope.launch {
+                val old = store.folder()?.uri
+                if (!store.setFolder(uri)) {
+                    android.widget.Toast.makeText(context, R.string.datafolder_failed_title, android.widget.Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                folder = store.folder(); version++
+                // The folder before gives its read grant back unless another setting still uses it (Android caps them).
+                if (old != null && old != uri.toString()) scope.launch(Dispatchers.IO) {
+                    com.joeysretro.joey64.launcher.storage.RomFolders.releaseIfUnused(context.applicationContext, old)
+                }
             }
         }
     }
@@ -198,7 +204,7 @@ internal fun SlangPopup(ctx: PictureCtx, onPage: (PicPage?) -> Unit) {
                                 is SlRow.Section -> SectionLabel(r.title)
                                 SlRow.Divider -> PopupDivider()
                                 SlRow.Pick -> JoeyRow(stringResource(R.string.picture_pick_a_folder), m, detail = stringResource(R.string.picture_folder_picker), value = "›", sideways = true,
-                                    onFocused = { if (it) focused = r }) { picker.launch(null) }
+                                    onFocused = { if (it) focused = r }) { picker.launch(pickerStart(folder?.uri)) }
                                 is SlRow.Preset -> {
                                     val failed = r.value in failures
                                     JoeyRow(Slang.name(r.value), m,

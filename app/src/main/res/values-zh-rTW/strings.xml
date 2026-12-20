@@ -1123,6 +1123,9 @@
     <string name="saves_recovery_every">每 %1$d 分鐘</string>
     <string name="saves_app_storage">應用程式儲存空間</string>
     <string name="saves_picked_folder">已選資料夾</string>
+    <string name="saves_move_in_play">請先關閉遊戲</string>
+    <string name="saves_move_unchanged">已在使用此資料夾</string>
+    <string name="saves_move_wait">正在移動資料夾，請在移動完成後再試。</string>
     <string name="saves_move_failed">移動失敗</string>
     <string name="saves_move_switched">已切換 · 未移動檔案</string>
     <string name="saves_move_left_behind">已移動 · 仍有 %1$d 個檔案未移走</string>
@@ -1279,7 +1282,7 @@
     <string name="ra_help_unlocks">每次解鎖成就時顯示彈出視窗。</string>
     <string name="ra_help_progress">顯示計數型成就的進度，例如 3 / 16。</string>
     <string name="ra_help_challenge">挑戰進行中在螢幕角落顯示徽章，成功或失敗後消失。</string>
-    <string name="ra_help_leaderboards">排行榜開始時顯示目前時間或分數，結束時顯示結果與名次。排行榜僅適用於硬核模式。</string>
+    <string name="ra_help_leaderboards">顯示排行榜挑戰開始或失敗的提示、目前時間或分數，以及最終結果和名次。排行榜僅適用於硬核模式。</string>
     <string name="ra_help_leaderboards_locked">排行榜彈出視窗需要硬核模式。Joey64 須先獲得 RetroAchievements 核准。</string>
     <string name="ra_help_start_summary">啟動遊戲時顯示成就清單與完成進度。</string>
     <string name="ra_help_popup_place">設定成就解鎖、進度與遊戲啟動彈出視窗的位置。挑戰徽章與排行榜計時器的位置單獨設定。</string>
@@ -1990,7 +1993,7 @@
     <string name="touch_help_show">控制何時在螢幕上顯示觸控按鍵：未連接手把時、一律顯示或永不顯示。</string>
     <string name="touch_help_opacity">調整觸控按鍵的透明程度。</string>
     <string name="touch_help_haptics">按下觸控按鍵時給予輕微震動回饋。</string>
-    <string name="touch_help_hide">一段時間無觸控後按鍵會淡出隱藏，下次觸控時重新顯示。</string>
+    <string name="touch_help_hide">一段時間無觸控後按鍵會隱藏，下次觸控時重新顯示。</string>
     <string name="touch_help_landscape">在橫向螢幕狀態下移動與縮放觸控按鍵。</string>
     <string name="touch_help_portrait">在直向螢幕狀態下移動與縮放觸控按鍵。</string>
     <string name="touch_help_reset_layouts">將橫向與直向版面配置還原為預設。</string>
@@ -2017,7 +2020,7 @@
     <string name="touch_stick_recentre">隨觸點重定中心</string>
     <string name="touch_stick_recentre_detail">在搖桿區域任意位置按下，該處即成為中心點。</string>
     <string name="touch_stick_left_half">左半螢幕任意位置</string>
-    <string name="touch_stick_left_half_detail">在畫面左側任意位置按下，搖桿即出現在拇指下方。</string>
+    <string name="touch_stick_left_half_detail">在螢幕左半邊任意位置按下，搖桿即出現在拇指下方。</string>
     <string name="touch_hide_never">永不隱藏</string>
     <string name="touch_hide_after">%1$d 秒後</string>
     <string name="touch_kind_l">L 鍵</string>
@@ -2051,7 +2054,7 @@
     <string name="touch_sheet_same_size">全部設為相同大小</string>
     <string name="touch_add_title">新增控制項</string>
     <string name="touch_add_subtitle">新增的控制項會出現在螢幕中央，可直接拖曳調整。</string>
-    <string name="touch_add_dpad_detail">適用於少數需要十字鍵的遊戲</string>
+    <string name="touch_add_dpad_detail">顯示並選取十字鍵</string>
     <string name="touch_add_fast_forward_detail">輕點開關，按住則放手即停。</string>
     <string name="touch_add_save_state_detail">儲存至目前欄位，與即時存檔快捷鍵相同。</string>
     <string name="touch_add_load_state_detail">讀取目前欄位，與讀取即時存檔快捷鍵相同。</string>
@@ -2089,6 +2092,8 @@
     <string name="video_choice_cas">CAS</string>
     <string name="video_choice_cas_detail">輕量銳利化，適用於任何解析度。</string>
     <string name="video_choice_fsr">FSR</string>
+    <string name="video_choice_sgsr">SGSR 1</string>
+    <string name="video_choice_sgsr_detail">使用 paraLLEl 平滑鋸齒邊緣，可能降低遊戲速度。</string>
     <string name="video_choice_fsr_detail">效果更強，建議在 2x 及以上解析度下使用</string>
     <string name="video_choice_renderer_auto_detail">依 GPU 與遊戲自動選擇。</string>
     <string name="video_choice_parallel">parallel-RDP</string>
@@ -2188,6 +2193,7 @@
     <string name="slang_model_no_librashader">此版本的 Joey64 未包含用於繪製 RetroArch 預設集的 librashader。</string>
     <string name="slang_model_cant_build">其中某個著色器使用了 librashader 無法在此裝置上編譯的特性。</string>
     <string name="slang_model_couldnt_load">librashader 無法載入該預設集。</string>
+    <string name="resnote_gpu1x">在此裝置上，大多數遊戲以 2 倍或更高解析度執行時無法全速運作。建議使用 1 倍。</string>
     <string name="resnote_gpu">在此裝置上，較吃效能的遊戲採用 2 倍或更高解析度時，可能無法全速執行。</string>
     <string name="resnote_ram">本裝置記憶體為 2 GB：4x 與 8x 會因記憶體不足而關閉遊戲，且 2x 在多數遊戲中無法全速執行。</string>
     <string name="resnote_gpu4x">在此裝置上，較吃效能的遊戲採用 4 倍及以上解析度時可能無法全速執行。2 倍解析度搭配清晰畫面預設集也能獲得接近的效果。</string>
@@ -2831,6 +2837,7 @@
     <string name="ra_pop_some">%1$d/%2$d 個成就 · %3$d/%4$d 點</string>
     <string name="ra_pop_banner_hardcore">RetroAchievements · *硬派模式*</string>
     <string name="ra_pop_banner_casual">*RetroAchievements* · 一般模式</string>
+    <string name="ra_pop_lb_failed">*挑戰失敗*</string>
     <string name="ra_pop_lb_started">*排行榜挑戰已開始*</string>
     <string name="ra_pop_lb_result">%1$s · *%2$s*</string>
     <string name="ra_pop_lb_rank">第 %1$d / %2$d 名</string>
@@ -3044,6 +3051,8 @@
     <string name="hint_restore">還原</string>
     <string name="hint_previous_next">上一個、下一個</string>
     <string name="hint_share_delete">分享、刪除</string>
+    <string name="problem_playing_title">%1$s 意外停止了</string>
+    <string name="problem_why_playing">遊戲啟動後模擬器停止了執行。</string>
     <string name="problem_start_title">無法啟動 %1$s</string>
     <string name="problem_start_damaged">檔案可能已損壞，因為它與已知的遊戲版本不符。重新複製檔案通常可以解決。</string>
     <string name="problem_start_couldnt">Joey64 無法啟動此遊戲。</string>
@@ -3072,6 +3081,14 @@
     <string name="saves_page_label_disk">磁碟存檔</string>
     <string name="saves_page_back_up_now">立即備份</string>
     <string name="saves_page_restore">還原備份</string>
+    <string name="saves_pak_group">GB 轉接卡副本</string>
+    <string name="saves_pak_count">已保留 %1$d 份 GB 轉接卡副本</string>
+    <string name="saves_pak_help">%1$s 有 %2$d 份備份 · GB 轉接卡有 %3$d 份副本</string>
+    <string name="saves_pak_before">會先保留 %1$s 的現有副本。</string>
+    <string name="saves_pak_detail">%1$s · 改用其他副本時保留</string>
+    <string name="saves_pak_restored">已還原</string>
+    <string name="saves_pak_result">%1$s 的 GB 轉接卡副本 · %2$s</string>
+    <string name="saves_pak_failed">請檢查資料夾後再試一次。</string>
     <string name="saves_page_restore_count">"%1$d  ›"</string>
     <string name="saves_page_delete_save">刪除遊戲存檔</string>
     <string name="saves_page_states">即時存檔</string>
@@ -3502,6 +3519,7 @@
     <string name="texpack_the_folder">該資料夾</string>
     <string name="prepgfx_title">正在準備圖形</string>
     <string name="prepgfx_text">Joey64 已更新，因此需要重新建立此遊戲的圖形。每次更新只需一次；下次啟動會略過。</string>
+    <string name="prepgfx_import">正在為此遊戲準備著色器。</string>
     <string name="prepgfx_count">%1$d / %2$d</string>
     <string name="prepgfx_left">大約還剩 %1$d 秒</string>
     <string name="prepgfx_starting">正在啟動</string>
@@ -3526,4 +3544,22 @@
     <string name="video_orient_value_library">%1$s · 僅遊戲庫</string>
     <string name="video_orient_which">螢幕方向</string>
     <string name="video_orient_which_game">螢幕方向 · 此遊戲</string>
+    <string name="touch_preset_land">橫向預設</string>
+    <string name="touch_preset_port">直向預設</string>
+    <string name="touch_preset_help">選擇初始配置。切換預設會保留自訂配置。</string>
+    <string name="touch_preset_auto">自動</string>
+    <string name="touch_preset_auto_info">依螢幕自動調整預設按鍵。</string>
+    <string name="touch_preset_classic">經典</string>
+    <string name="touch_preset_classic_info">使用原始間距。較短的螢幕上按鍵可能遮住畫面。</string>
+    <string name="touch_preset_compact">精簡</string>
+    <string name="touch_preset_compact_info">縮小按鍵，為遊戲保留更多空間。</string>
+    <string name="touch_preset_large">大型</string>
+    <string name="touch_preset_large_info">放大按鍵和搖桿，方便操作。</string>
+    <string name="touch_preset_custom">自訂</string>
+    <string name="touch_preset_custom_info">還原此螢幕方向的自訂配置。</string>
+    <string name="touch_preset_create">開啟編輯器並修改配置即可儲存。</string>
+    <string name="touch_replace_title">取代自訂配置？</string>
+    <string name="touch_replace_info">儲存後將取代此螢幕方向的自訂配置。</string>
+    <string name="touch_replace_keep">捨棄修改</string>
+    <string name="touch_replace_save">取代</string>
 </resources>

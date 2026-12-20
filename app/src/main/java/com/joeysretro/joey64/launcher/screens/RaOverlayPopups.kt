@@ -137,11 +137,17 @@ internal fun RaOverlayPopup(ctx: PictureCtx, onPage: (PicPage?) -> Unit) {
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
-            val old = store.folder()?.uri
-            store.setFolder(uri); folder = store.folder(); version++
-            // The folder before gives its read grant back unless another setting still uses it (Android caps them).
-            if (old != null && old != uri.toString()) scope.launch(Dispatchers.IO) {
-                com.joeysretro.joey64.launcher.storage.RomFolders.releaseIfUnused(context.applicationContext, old)
+            scope.launch {
+                val old = store.folder()?.uri
+                if (!store.setFolder(uri)) {
+                    android.widget.Toast.makeText(context, R.string.datafolder_failed_title, android.widget.Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                folder = store.folder(); version++
+                // The folder before gives its read grant back unless another setting still uses it (Android caps them).
+                if (old != null && old != uri.toString()) scope.launch(Dispatchers.IO) {
+                    com.joeysretro.joey64.launcher.storage.RomFolders.releaseIfUnused(context.applicationContext, old)
+                }
             }
         }
     }
@@ -239,7 +245,7 @@ internal fun RaOverlayPopup(ctx: PictureCtx, onPage: (PicPage?) -> Unit) {
                                 is OvRow.Section -> SectionLabel(r.title)
                                 OvRow.Divider -> PopupDivider()
                                 OvRow.Pick -> JoeyRow(stringResource(R.string.picture_pick_a_folder), m, detail = stringResource(R.string.picture_folder_picker), value = "›", sideways = true,
-                                    onFocused = { if (it) focused = r }) { picker.launch(null) }
+                                    onFocused = { if (it) focused = r }) { picker.launch(pickerStart(folder?.uri)) }
                                 OvRow.Match -> JoeyRow(stringResource(R.string.raoverlay_match), m,
                                     detail = pluralStringResource(R.plurals.raoverlay_match_count, matches, matches, games?.size ?: 0),
                                     value = if (matchOn) stringResource(R.string.common_on) else stringResource(R.string.common_off), onFocused = { if (it) focused = r }) {

@@ -2,6 +2,7 @@ package com.joeysretro.joey64.launcher.library
 
 import com.joeysretro.joey64.launcher.storage.DataKind
 import com.joeysretro.joey64.launcher.storage.FileCopy
+import com.joeysretro.joey64.launcher.storage.FileCopy.readNBytesCompat
 import com.joeysretro.joey64.launcher.storage.FileSpace
 import com.joeysretro.joey64.launcher.storage.ReadOnlySpace
 import com.joeysretro.joey64.launcher.storage.SpaceEntry
@@ -214,10 +215,36 @@ object FzImport {
         else StateFormat.unwrap(ours)?.contentEquals(stateFor(fz, item)) == true
     }.getOrDefault(false)
 
-    /** FZ's parts on top of [ours] (left as it is outside them) when it's a whole save, else on a blank one. */
+    // Read one byte past the limit so oversized or unbounded streams cannot be mistaken for valid parts.
+    private fun readSave(space: FileSpace, path: List<String>, max: Int, reported: Long): ByteArray {
+        val buffer = ByteArray(max + 1)
+        val count = space.openRead(path)?.use { it.readNBytesCompat(buffer) }
+            ?: throw java.io.IOException("save unreadable")
+        if (count !in 1..max || (reported > 0 && reported != count.toLong()))
+            throw java.io.IOException("invalid save length")
+        return buffer.copyOf(count)
+    }
+
+    /** Only a new destination starts blank. A merge requires an entire Joey64 save. */
     fun bytesFor(fz: FileSpace, item: FzItem, ours: ByteArray?): ByteArray {
-        val parts = item.game.parts.associate { p -> p.part to (fz.openRead(p.path)?.use { it.readBytes() } ?: error("can't read ${p.path.last()}")) }
-        return FzSaves.toSrm(parts, ours?.takeIf { it.size == FzSaves.SRM_SIZE })
+        val parts = item.game.parts.associate { p -> p.part to readSave(fz, p.path, p.part.max, p.size) }
+        return FzSaves.toSrm(parts, ours)
+    }
+
+    // Providers can alter the file during rename. A read failure must not trigger another
+    // write over a potentially newer destination. Keep the prior backup for recovery.
+    private fun published(space: FileSpace, path: List<String>, expected: ByteArray): Boolean {
+        val buffer = ByteArray(64 * 1024)
+        (space.openRead(path) ?: return false).use { input ->
+            var offset = 0
+            while (offset < expected.size) {
+                val n = minOf(buffer.size, expected.size - offset)
+                if (input.readNBytesCompat(buffer, 0, n) != n) return false
+                for (i in 0 until n) if (buffer[i] != expected[offset + i]) return false
+                offset += n
+            }
+            return input.read() == -1
+        }
     }
 
     private fun stateFor(fz: FileSpace, item: FzItem): ByteArray? {
@@ -243,13 +270,21 @@ object FzImport {
         if (exists && !replace) "already there"
         else {
             val bytes = if (item.kind == DataKind.Saves) {
-                val ours = if (exists) joey.openRead(item.target)?.use { it.readBytes() } else null
+                val ours = if (exists) {
+                    val size = joey.list(item.target.dropLast(1)).singleOrNull { it.name == item.name }?.size
+                        ?: throw java.io.IOException("ambiguous save")
+                    if (size > 0 && size != FzSaves.SRM_SIZE.toLong()) throw java.io.IOException("invalid SRM size")
+                    readSave(joey, item.target, FzSaves.SRM_SIZE, FzSaves.SRM_SIZE.toLong())
+                } else null
                 bytesFor(space, item, ours)
             } else stateFor(space, item)?.let { StateFormat.wrap(it) }
             if (bytes == null) "state not readable"
             // Joey64's save replaced: kept in backups/ first (settings audit 2026-12-10, import I1), where Restore a backup lists it.
             else if (exists && item.kind == DataKind.Saves && !com.joeysretro.joey64.saves.SaveBackups.keepAside(joey, item.target.last())) "backup failed"
-            else if (!FileCopy.writeChecked(ByteArrayInputStream(bytes), joey, item.target)) "write failed"
+            else if (exists && item.kind == DataKind.States && !ImportStateBackup.keep(joey, item.name)) "backup failed"
+            else if (exists && !FileCopy.writeChecked(ByteArrayInputStream(bytes), joey, item.target)) "write failed"
+            else if (!exists && !FileCopy.createChecked(ByteArrayInputStream(bytes), joey, item.target)) "already there or write failed"
+            else if (!published(joey, item.target, bytes)) "write failed"
             else {
                 joey.setModified(item.target, item.modified)
                 // A state Joey64 had here had its own picture; it isn't of this moment.

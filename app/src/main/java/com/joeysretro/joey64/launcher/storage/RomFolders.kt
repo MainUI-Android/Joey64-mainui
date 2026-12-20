@@ -140,14 +140,17 @@ object RomFolders {
      * also a ROM folder, or replacing a lost ROM folder, took the permission the other role still needed). Call it once the
      * role that let go of the folder is saved without it.
      */
-    suspend fun releaseIfUnused(context: Context, tree: String) {
+    suspend fun releaseIfUnused(context: Context, tree: String, readOnly: Boolean = false) {
         val s = com.joeysretro.joey64.launcher.settings.SettingsStore(context).settings.first()
         val used = tree in s.romFolders || tree in s.gbFolders || tree == DataFolders.treeUri(context) ||
             tree == com.joeysretro.joey64.video.SlangStore(context).folder()?.uri ||
             tree == com.joeysretro.joey64.video.RaOverlayStore(context).folder()?.uri ||
             com.joeysretro.joey64.video.TexPackStore(context).needsGrant(tree)
         if (used) { com.joeysretro.joey64.JLog.i("Joey64Folders", "a folder's permission is kept: another setting still uses it"); return }
-        try { release(context, tree.toUri()) } catch (e: Exception) { com.joeysretro.joey64.JLog.w("Joey64Folders", "can't give a folder's permission back: $e") }
+        try {
+            if (readOnly) context.contentResolver.releasePersistableUriPermission(tree.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            else release(context, tree.toUri())
+        } catch (e: Exception) { com.joeysretro.joey64.JLog.w("Joey64Folders", "can't give a folder's permission back: $e") }
     }
 
     /** Gives a folder's grant back (Android caps persisted grants per app). Through [releaseIfUnused] when the user removes one. */
@@ -172,15 +175,22 @@ object RomFolders {
      * couldn't be listed, so the scan skips the folder and keeps its games rather than taking them for gone. With
      * [keepUnder] (the library scan), a folder below the scanned ones that can't be listed is left out instead and its
      * document URI's prefix added there, so only its own games are kept and the rest of the folder is still scanned
-     * (review 2026-11-15: one such folder stopped every rescan of the whole picked folder, silently). That needs path
-     * document ids (a child's id is its parent's + "/"); with any other kind it throws as before.
+     * (review 2026-11-15). Opaque document ids cannot identify descendants. Keep missing rows for
+     * the whole picked tree until a complete listing, but still read its accessible files.
      */
     /** What a scan left out, for the reports' library record (2026-11-30): file names that aren't ROM names, and
      *  the picked folder's subfolders not scanned (only its N64-named ones are, when it has any). */
-    class Skips { val files = ArrayList<String>(); val dirs = ArrayList<String>() }
+    class Skips {
+        val files = ArrayList<String>()
+        val dirs = ArrayList<String>()
+        var incompleteTree = false
+        fun includeCompleteTree(scanned: MutableSet<String>, uri: String) {
+            if (!incompleteTree) scanned += uri
+        }
+    }
 
     fun scan(resolver: ContentResolver, treeUri: Uri, keepUnder: MutableSet<String>? = null, skips: Skips? = null): List<RomFile> {
-        val tree = TreeSpace(resolver, treeUri)
+        val tree = TreeSpace(resolver, treeUri, scanningRoms = true)
         val pickedName = DocumentsContract.getTreeDocumentId(treeUri).substringAfterLast(':').substringAfterLast('/')
         val dirs = (tree.listOrNull(emptyList()) ?: throw java.io.IOException("the picked folder couldn't be listed"))
             .filter { it.isDir }.map { it.name }
@@ -190,10 +200,18 @@ object RomFolders {
             val start = if (sub.isEmpty()) emptyList() else listOf(sub)
             val where = start.ifEmpty { listOf(pickedName) }.last()
             val walked = if (keepUnder == null) tree.walkOrNull(start) else tree.walkLenient(start, { parent, id ->
-                if (parent.isEmpty() || !id.startsWith("$parent/")) throw java.io.IOException("a folder in $where couldn't be listed")
-                com.joeysretro.joey64.JLog.w("Joey64Folders", "a folder in $where couldn't be listed: its games are kept, the rest scanned")
-                keepUnder += com.joeysretro.joey64.launcher.library.ScanPlanner.childPrefix(tree.documentUri(id).toString())
+                if (treeUri.authority == EXTERNAL_STORAGE && parent.isNotEmpty() && id.startsWith("$parent/")) {
+                    keepUnder += com.joeysretro.joey64.launcher.library.ScanPlanner.childPrefix(tree.documentUri(id).toString())
+                } else if (skips != null) {
+                    skips.incompleteTree = true
+                } else throw java.io.IOException("a folder in $where couldn't be listed")
+                com.joeysretro.joey64.JLog.w("Joey64Folders", "subfolder unavailable, keeping existing games and scanning siblings")
             })
+            if (walked == null && start.isNotEmpty() && keepUnder != null && skips != null) {
+                // One of several N64 folders failed at its own root, before walkLenient's callback.
+                skips.incompleteTree = true
+                return@flatMap emptyList()
+            }
             (walked ?: throw java.io.IOException("a folder in $where couldn't be listed")).mapNotNull { (path, doc) ->
                 val (docId, entry) = doc
                 if (!RomFolderRules.isRomName(entry.name)) { if (skips != null && !entry.name.startsWith(".")) skips.files += entry.name; null }

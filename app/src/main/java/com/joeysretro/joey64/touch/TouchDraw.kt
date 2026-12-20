@@ -70,15 +70,17 @@ class TouchDraw(context: Context) {
             var p = TouchLayouts.place(c, w, h, portrait)
             state.bases[i]?.let { (bx, by) -> p = p.copy(cx = bx, cy = by) }
             val m = (c.opacity ?: opacity) / 60f * (if (c.hidden) 0.35f else 1f)
-            drawOne(canvas, p, u * c.size / 100f, m, i in state.pressed, state, i)
+            drawOne(canvas, p, u * TouchLayouts.detailScale(c), m, i in state.pressed, state, i)
             if (marks != null) drawMark(canvas, p, u, i == marks.selected)
         }
     }
 
     private fun drawGrid(canvas: Canvas, w: Float, h: Float, u: Float) {
         stroke.pathEffect = null; stroke.strokeWidth = 1f; stroke.color = argb(0xF0F3FA, .07f)
-        var x = 0f; while (x < w) { canvas.drawLine(x, 0f, x, h, stroke); x += 16 * u }
-        var y = 0f; while (y < h) { canvas.drawLine(0f, y, w, y, stroke); y += 16 * u }
+        val step = TouchLayouts.GRID * u
+        if (step <= 0f) return
+        var x = 0f; while (x < w) { canvas.drawLine(x, 0f, x, h, stroke); x += step }
+        var y = 0f; while (y < h) { canvas.drawLine(0f, y, w, y, stroke); y += step }
     }
 
     private fun drawMark(canvas: Canvas, p: Placed, u: Float, selected: Boolean) {

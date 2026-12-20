@@ -1373,6 +1373,9 @@
     <string name="saves_recovery_every">Every %1$d min</string>
     <string name="saves_app_storage">App storage</string>
     <string name="saves_picked_folder">Picked folder</string>
+    <string name="saves_move_in_play">Close the game first</string>
+    <string name="saves_move_unchanged">Already using this folder</string>
+    <string name="saves_move_wait">Moving the data folder. Try again when the move finishes.</string>
     <string name="saves_move_failed">Couldn\'t move</string>
     <string name="saves_move_switched">Switched · nothing moved</string>
     <string name="saves_move_left_behind">Moved · %1$d files left behind</string>
@@ -1566,7 +1569,7 @@
     <string name="ra_help_unlocks">A pop-up for each achievement you unlock.</string>
     <string name="ra_help_progress">A small pop-up as you get closer to an achievement that counts up, like 3 / 16.</string>
     <string name="ra_help_challenge">A badge in the corner while a challenge is on, gone when you win or fail it.</string>
-    <string name="ra_help_leaderboards">When a leaderboard starts, its time or score as you play, and your result and rank. Only Hardcore plays have leaderboards.</string>
+    <string name="ra_help_leaderboards">Show when an attempt starts or fails, the current time or score, and your result and rank. Leaderboards require Hardcore mode.</string>
     <string name="ra_help_leaderboards_locked">Leaderboard pop-ups need Hardcore, which waits for RetroAchievements to approve Joey64.</string>
     <string name="ra_help_start_summary">When a game starts: its achievement set and how much of it you have.</string>
     <string name="ra_help_popup_place">Where unlock, progress and game-start pop-ups show over the game. Challenge badges and the leaderboard timer have their own place.</string>
@@ -2456,7 +2459,7 @@
     <string name="touch_help_show">When the buttons show on the screen: when no controller is connected, always, or never.</string>
     <string name="touch_help_opacity">How see-through the buttons are.</string>
     <string name="touch_help_haptics">A small tick when you press a button.</string>
-    <string name="touch_help_hide">The buttons fade away after a while without a touch, and come back at the next one.</string>
+    <string name="touch_help_hide">The buttons disappear after a while without a touch and return when you touch the screen.</string>
     <string name="touch_help_landscape">Move and resize the buttons for when the device is sideways.</string>
     <string name="touch_help_portrait">Move and resize the buttons for when the device is upright.</string>
     <string name="touch_help_reset_layouts">Puts both layouts back as they came.</string>
@@ -2484,7 +2487,7 @@
     <string name="touch_stick_recentre">Recentres where you touch</string>
     <string name="touch_stick_recentre_detail">Touch anywhere on the stick and that spot becomes the centre.</string>
     <string name="touch_stick_left_half">Anywhere on the left half</string>
-    <string name="touch_stick_left_half_detail">Touch anywhere left of the game; the stick appears under your thumb.</string>
+    <string name="touch_stick_left_half_detail">Touch anywhere on the left half of the screen to place the stick under your thumb.</string>
     <!-- Hide when not touched's choices: Never, or %1$d seconds (5, 10, 30). -->
     <string name="touch_hide_never">Never</string>
     <string name="touch_hide_after">After %1$d seconds</string>
@@ -2522,7 +2525,7 @@
     <string name="touch_sheet_same_size">Same size for all</string>
     <string name="touch_add_title">Add a control</string>
     <string name="touch_add_subtitle">Added controls appear in the middle, ready to drag.</string>
-    <string name="touch_add_dpad_detail">For the few games that use it</string>
+    <string name="touch_add_dpad_detail">Show and select the D-pad</string>
     <string name="touch_add_fast_forward_detail">Tap to turn on or off, hold for while held.</string>
     <string name="touch_add_save_state_detail">Saves to the current slot, like the Save state hotkey.</string>
     <string name="touch_add_load_state_detail">Loads the current slot, like the Load state hotkey.</string>
@@ -2566,6 +2569,8 @@
     <string name="video_choice_cas">CAS</string>
     <string name="video_choice_cas_detail">Light, works at any resolution.</string>
     <string name="video_choice_fsr">FSR</string>
+    <string name="video_choice_sgsr">SGSR 1</string>
+    <string name="video_choice_sgsr_detail">Smooths jagged edges with paraLLEl. Can slow down games.</string>
     <string name="video_choice_fsr_detail">Stronger, best with Resolution 2x or more</string>
     <string name="video_choice_renderer_auto_detail">Picks by GPU and game.</string>
     <string name="video_choice_parallel">parallel-RDP</string>
@@ -2690,6 +2695,7 @@
     <string name="slang_model_couldnt_load">librashader couldn\'t load it.</string>
 
     <!-- Resolution's note when this device is slow at higher resolutions, and Run-ahead's (video/ResNote.kt). -->
+    <string name="resnote_gpu1x">On this device, most games run below full speed at 2x or higher. We recommend 1x.</string>
     <string name="resnote_gpu">On this device 2x and higher can run below full speed in heavier games.</string>
     <string name="resnote_ram">This device has 2 GB of memory: 4x and 8x will run out of memory and close the game, and 2x runs below full speed in most games.</string>
     <string name="resnote_gpu4x">On this device 4x and higher can run below full speed in heavier games. 2x with the Sharp look is almost as crisp.</string>
@@ -3511,6 +3517,7 @@
     <string name="ra_pop_some">%1$d of %2$d achievements · %3$d of %4$d points</string>
     <string name="ra_pop_banner_hardcore">RetroAchievements · *Hardcore*</string>
     <string name="ra_pop_banner_casual">*RetroAchievements* · Casual</string>
+    <string name="ra_pop_lb_failed">*Attempt failed*</string>
     <string name="ra_pop_lb_started">*Leaderboard started*</string>
     <!-- %1$s the leaderboard, %2$s the score. -->
     <string name="ra_pop_lb_result">%1$s · *%2$s*</string>
@@ -3799,6 +3806,8 @@
 
     <!-- Problem screens over the library (ProblemPopups.kt): a game that didn't start. -->
     <!-- %1$s the game. -->
+    <string name="problem_playing_title">%1$s stopped unexpectedly</string>
+    <string name="problem_why_playing">The emulator stopped after the game started.</string>
     <string name="problem_start_title">%1$s won\'t start</string>
     <string name="problem_start_damaged">The file looks damaged: it doesn\'t match any known copy of the game. Copying it again usually fixes this.</string>
     <string name="problem_start_couldnt">Joey64 couldn\'t start it.</string>
@@ -3887,6 +3896,14 @@
     <string name="saves_page_save_as_it_was">%1$s · its save is as it was</string>
     <string name="saves_page_still_there">%1$s · it\'s still there</string>
     <!-- Restore a backup's popup. -->
+    <string name="saves_pak_group">Transfer Pak copies</string>
+    <string name="saves_pak_count">Transfer Pak copies kept: %1$d</string>
+    <string name="saves_pak_help">%1$s backups: %2$d · Transfer Pak copies: %3$d</string>
+    <string name="saves_pak_before">%1$s\'s current copy is kept first.</string>
+    <string name="saves_pak_detail">%1$s · Set aside when another copy was used</string>
+    <string name="saves_pak_restored">Restored</string>
+    <string name="saves_pak_result">%1$s\'s Transfer Pak copy · %2$s</string>
+    <string name="saves_pak_failed">Check the data folder and try again.</string>
     <string name="saves_page_restore_sub">Today\'s save is backed up first.</string>
     <!-- %1$s the game. -->
     <string name="saves_page_delete_save_title">Delete %1$s\'s save?</string>
@@ -4429,8 +4446,28 @@
 
     <string name="prepgfx_title">Preparing graphics</string>
     <string name="prepgfx_text">Joey64 was updated, so this game\'s graphics are built again. This happens once per update; the next start skips it.</string>
+    <!-- The Preparing graphics card while a game start waits for the import warm-up (launch handoff; approved wording, Codex CX-1219-031) -->
+    <string name="prepgfx_import">Preparing shaders for this game.</string>
     <string name="prepgfx_count">%1$d of %2$d</string>
     <string name="prepgfx_left">About %1$d s left</string>
     <string name="prepgfx_starting">Starting</string>
     <string name="prepgfx_quit">Quit</string>
+    <string name="touch_preset_land">Landscape preset</string>
+    <string name="touch_preset_port">Portrait preset</string>
+    <string name="touch_preset_help">Choose a starting layout. Switching presets keeps your custom layout.</string>
+    <string name="touch_preset_auto">Automatic</string>
+    <string name="touch_preset_auto_info">Fit the default controls to your screen.</string>
+    <string name="touch_preset_classic">Classic</string>
+    <string name="touch_preset_classic_info">Use the original spacing. On short screens buttons may cover the picture.</string>
+    <string name="touch_preset_compact">Compact</string>
+    <string name="touch_preset_compact_info">Smaller controls that leave more room for the game.</string>
+    <string name="touch_preset_large">Large</string>
+    <string name="touch_preset_large_info">Larger buttons and stick for easier tapping.</string>
+    <string name="touch_preset_custom">Custom</string>
+    <string name="touch_preset_custom_info">Return to your saved layout for this orientation.</string>
+    <string name="touch_preset_create">Open the editor and make a change to save your own layout.</string>
+    <string name="touch_replace_title">Replace your custom layout?</string>
+    <string name="touch_replace_info">Saving these edits replaces your custom layout for this orientation.</string>
+    <string name="touch_replace_keep">Discard edits</string>
+    <string name="touch_replace_save">Replace</string>
 </resources>

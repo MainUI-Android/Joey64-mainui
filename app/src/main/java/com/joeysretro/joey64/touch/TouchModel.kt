@@ -138,6 +138,53 @@ object TouchLayouts {
         p(TouchKind.Menu, 222f, 774f, 36f, 36f),
     )
 
+    /** Fit only the built-in layout below the default 4:3 picture. Leave saved coordinates alone. */
+    fun fit(list: List<TouchControl>, width: Float, height: Float): List<TouchControl> {
+        if (list !== PORTRAIT || width <= 0f || height <= width) return list
+        val room = (height * 0.952f / width - 0.75f) * UNITS
+        val spread = PORTRAIT_H - 336f
+        // A held shoulder glows six units past its face.
+        val scale = ((room - 8f) / spread).coerceAtMost(1f)
+        if (scale >= 1f) return list
+        if (scale >= 0.5f) return list.map { it.copy(y = it.y * scale, w = it.w * scale, h = it.h * scale) }
+
+        // Short inner displays have as little as 75 units. Keep the three directional
+        // controls in their own columns and split the remaining buttons into two rows.
+        val band = minOf(room, 114f)
+        val pad = minOf(62f, band - 22f)
+        val key = minOf(32f, (band - 26f) / 2)
+        return list.map { c ->
+            fun column(x: Float) = c.copy(x = x, y = band / 2, w = pad, h = pad)
+            fun button(x: Float, upper: Boolean, w: Float = key) =
+                c.copy(x = x, y = band / 2 + (if (upper) 1 else -1) * (key / 2 + 2), w = w, h = key)
+            when (c.kind) {
+                TouchKind.Stick -> column(42f)
+                TouchKind.DPad -> column(109f)
+                TouchKind.C -> column(261f)
+                TouchKind.L -> button(162f, true, 38f)
+                TouchKind.Z -> button(162f, false, 38f)
+                TouchKind.R -> button(331f, true, 66f)
+                TouchKind.B -> button(313f, false)
+                TouchKind.A -> button(348f, false)
+                TouchKind.Start -> button(205f, true, 38f)
+                TouchKind.Menu -> button(205f, false)
+                else -> c
+            }
+        }
+    }
+
+    // Match the knob, input reach, lettering and hit margins to smaller base dimensions.
+    fun detailScale(c: TouchControl): Float {
+        val reference = if (c.fromBottom) PORTRAIT.firstOrNull { it.kind == c.kind } else null
+        val ratio = when {
+            reference == null -> 1f
+            // Compact L and R have different widths but the same one-letter label.
+            c.kind == TouchKind.L || c.kind == TouchKind.R -> minOf(1f, c.h / reference.h)
+            else -> minOf(1f, c.w / reference.w, c.h / reference.h)
+        }
+        return ratio * c.size / 100f
+    }
+
     /** What Add puts in the middle: its drawn size. */
     fun newControl(kind: TouchKind, screenW: Float, screenH: Float, portrait: Boolean, macro: String? = null): TouchControl {
         val (w, h) = when (kind) {
@@ -149,6 +196,45 @@ object TouchLayouts {
         val u = unit(screenW, screenH, portrait)
         val cy = if (portrait) screenH * 0.62f / u else screenH / 2 / u
         return TouchControl(kind, screenW / 2 / u, if (portrait) screenH / u - cy else cy, w, h, fromBottom = portrait, macro = macro)
+    }
+
+    /** Keep the same hit targets and anchors in the editor and during play. */
+    fun sized(base: List<TouchControl>, vertical: Boolean, large: Boolean): List<TouchControl> {
+        val short = vertical && base.first { it.kind == TouchKind.Stick }.w < 75f
+        return base.map { c ->
+            if (!large) {
+                // Pull groups closer to their edges while retaining the central Start/Menu pair.
+                val x = when {
+                    short -> c.x
+                    !vertical || c.x < 130f -> c.x * 0.86f
+                    c.x > 240f -> UNITS - (UNITS - c.x) * 0.86f
+                    else -> c.x
+                }
+                c.copy(size = 82, x = x, y = if (vertical && !short) c.y * 0.86f else c.y)
+            } else if (short) {
+                // On nearly square screens the two-row strip already uses most of the space.
+                c.copy(size = if (c.kind in listOf(TouchKind.Stick, TouchKind.C, TouchKind.DPad)) 105 else 103)
+            } else if (vertical) {
+                val k = base.first { it.kind == TouchKind.Stick }.w / 150f
+                when (c.kind) {
+                    TouchKind.L, TouchKind.R -> c.copy(size = 115, y = c.y - 5f * k)
+                    TouchKind.Stick -> c.copy(size = 110, y = c.y - 14f * k)
+                    TouchKind.DPad -> c.copy(size = 112, y = c.y + 4f * k)
+                    TouchKind.B -> c.copy(size = 115, x = 259f)
+                    TouchKind.A -> c.copy(size = 115, x = 321f)
+                    else -> c.copy(size = 115)
+                }
+            } else when (c.kind) {
+                TouchKind.Stick -> c.copy(size = 112, y = 277f)
+                TouchKind.DPad -> c.copy(size = 110, y = 144f)
+                TouchKind.Start -> c.copy(size = 110, x = 52f)
+                TouchKind.Menu -> c.copy(size = 110, x = 123f)
+                TouchKind.B -> c.copy(size = 114, x = 124f, y = 227f)
+                TouchKind.A -> c.copy(size = 114, x = 56f, y = 287f)
+                TouchKind.Z -> c.copy(size = 114, x = 146f, y = 307f)
+                else -> c.copy(size = 114)
+            }
+        }
     }
 
     fun unit(screenW: Float, screenH: Float, portrait: Boolean) = (if (portrait) screenW else screenH) / UNITS
@@ -173,6 +259,7 @@ object TouchLayouts {
 
     /** How far the editor's marks reach past a control's outline, in units: the ring 5 out, a corner handle 4.5 past it. */
     const val MARK = 9.5f
+    const val GRID = 8f
 
     /**
      * [c] moved so its centre is at ([cx], [cy]) pixels: kept from the nearer side (and in portrait from the bottom),
@@ -185,8 +272,11 @@ object TouchLayouts {
         val y = cy.coerceIn(0f, screenH) / u
         val right = cx > screenW / 2
         val wu = screenW / u; val hu = screenH / u
-        return if (portrait) c.copy(x = s(x), y = s(hu - y), fromRight = false, fromBottom = true)
-        else c.copy(x = s(if (right) wu - x else x), y = s(y), fromRight = right, fromBottom = false)
+        // Snap from the same origin as drawGrid before converting to edge-relative storage.
+        val sx = s(x).coerceIn(0f, wu)
+        val sy = s(y).coerceIn(0f, hu)
+        return if (portrait) c.copy(x = sx, y = hu - sy, fromRight = false, fromBottom = true)
+        else c.copy(x = if (right) wu - sx else sx, y = sy, fromRight = right, fromBottom = false)
     }
 
     fun toJson(list: List<TouchControl>) = JSONArray().also { a -> list.forEach { a.put(it.toJson()) } }
@@ -200,6 +290,14 @@ object TouchLayouts {
     }
 
     fun cRadius(p: Placed) = p.w * 16f / 92f
+}
+
+enum class TouchPreset(@StringRes val label: Int, @StringRes val info: Int) {
+    Automatic(R.string.touch_preset_auto, R.string.touch_preset_auto_info),
+    Classic(R.string.touch_preset_classic, R.string.touch_preset_classic_info),
+    Compact(R.string.touch_preset_compact, R.string.touch_preset_compact_info),
+    Large(R.string.touch_preset_large, R.string.touch_preset_large_info),
+    Custom(R.string.touch_preset_custom, R.string.touch_preset_custom_info),
 }
 
 enum class TouchShow(@StringRes val label: Int, @StringRes val detail: Int) {
@@ -228,11 +326,40 @@ data class TouchSettings(
     val slide: Boolean = true,
     val landscape: List<TouchControl>? = null,
     val portrait: List<TouchControl>? = null,
+    // Keep the last edited controls even when a built-in layout is selected.
+    // Missing selectors in old files imply Custom if that orientation has edits.
+    val landscapePreset: TouchPreset? = null,
+    val portraitPreset: TouchPreset? = null,
 ) {
     fun layout(portrait: Boolean): List<TouchControl> = (if (portrait) this.portrait else landscape)
         ?: if (portrait) TouchLayouts.PORTRAIT else TouchLayouts.LANDSCAPE
 
-    fun withLayout(portrait: Boolean, list: List<TouchControl>?) = if (portrait) copy(portrait = list) else copy(landscape = list)
+    fun hasCustom(vertical: Boolean) = (if (vertical) portrait else landscape) != null
+
+    fun preset(vertical: Boolean): TouchPreset {
+        val selected = if (vertical) portraitPreset else landscapePreset
+        return selected?.takeUnless { it == TouchPreset.Custom && !hasCustom(vertical) }
+            ?: if (hasCustom(vertical)) TouchPreset.Custom else TouchPreset.Automatic
+    }
+
+    fun withPreset(vertical: Boolean, value: TouchPreset): TouchSettings {
+        if (value == TouchPreset.Custom && !hasCustom(vertical)) return this
+        val key = value.takeUnless { it == TouchPreset.Custom || (it == TouchPreset.Automatic && !hasCustom(vertical)) }
+        return if (vertical) copy(portraitPreset = key) else copy(landscapePreset = key)
+    }
+
+    fun resolved(vertical: Boolean, width: Float, height: Float): List<TouchControl> {
+        val selected = preset(vertical)
+        if (selected == TouchPreset.Custom) return layout(vertical)
+        val base = if (vertical) TouchLayouts.PORTRAIT else TouchLayouts.LANDSCAPE
+        if (selected == TouchPreset.Classic) return base
+        val fitted = TouchLayouts.fit(base, width, height)
+        if (selected == TouchPreset.Automatic) return fitted
+        return TouchLayouts.sized(fitted, vertical, selected == TouchPreset.Large)
+    }
+
+    fun withLayout(portrait: Boolean, list: List<TouchControl>?) =
+        if (portrait) copy(portrait = list, portraitPreset = null) else copy(landscape = list, landscapePreset = null)
 
     /**
      * Macro buttons whose macro isn't in [seen]: renamed by [renames] when the new name is there, dropped when their
@@ -254,6 +381,7 @@ data class TouchSettings(
     fun toJson(): JSONObject = JSONObject().put("version", 1).put("show", show.name).put("opacity", opacity).put("haptics", haptics)
         .put("hideAfter", hideAfter).put("stick", stick.name).put("sensitivity", sensitivity).put("deadZone", deadZone)
         .put("fullAt", fullAt).put("slide", slide)
+        .put("landscapePreset", landscapePreset?.name).put("portraitPreset", portraitPreset?.name)
         .also { o -> landscape?.let { o.put("landscape", TouchLayouts.toJson(it)) }; portrait?.let { o.put("portrait", TouchLayouts.toJson(it)) } }
 
     /** The rows that differ from [o] (a game's dots against All games). */
@@ -261,7 +389,8 @@ data class TouchSettings(
         if (show != o.show) add(ROW_SHOW); if (opacity != o.opacity) add(ROW_OPACITY); if (haptics != o.haptics) add(ROW_HAPTICS)
         if (hideAfter != o.hideAfter) add(ROW_HIDE); if (stick != o.stick) add(ROW_STICK); if (sensitivity != o.sensitivity) add(ROW_SENS)
         if (deadZone != o.deadZone) add(ROW_DEAD); if (fullAt != o.fullAt) add(ROW_FULL); if (slide != o.slide) add(ROW_SLIDE)
-        if (layout(false) != o.layout(false)) add(ROW_LANDSCAPE); if (layout(true) != o.layout(true)) add(ROW_PORTRAIT)
+        if (landscape != o.landscape || preset(false) != o.preset(false)) add(ROW_LANDSCAPE)
+        if (portrait != o.portrait || preset(true) != o.preset(true)) add(ROW_PORTRAIT)
     }
 
     /** [row] set as [from] has it (Y: a game's row back to All games', All games' to the default). */
@@ -269,7 +398,8 @@ data class TouchSettings(
         ROW_SHOW -> copy(show = from.show); ROW_OPACITY -> copy(opacity = from.opacity); ROW_HAPTICS -> copy(haptics = from.haptics)
         ROW_HIDE -> copy(hideAfter = from.hideAfter); ROW_STICK -> copy(stick = from.stick); ROW_SENS -> copy(sensitivity = from.sensitivity)
         ROW_DEAD -> copy(deadZone = from.deadZone); ROW_FULL -> copy(fullAt = from.fullAt); ROW_SLIDE -> copy(slide = from.slide)
-        ROW_LANDSCAPE -> copy(landscape = from.landscape); ROW_PORTRAIT -> copy(portrait = from.portrait)
+        ROW_LANDSCAPE -> copy(landscape = from.landscape, landscapePreset = from.landscapePreset)
+        ROW_PORTRAIT -> copy(portrait = from.portrait, portraitPreset = from.portraitPreset)
         else -> this
     }
 
@@ -299,6 +429,8 @@ data class TouchSettings(
                 slide = o.optBoolean("slide", d.slide),
                 landscape = TouchLayouts.fromJson(o.optJSONArray("landscape")),
                 portrait = TouchLayouts.fromJson(o.optJSONArray("portrait")),
+                landscapePreset = TouchPreset.entries.find { it.name == o.optString("landscapePreset") },
+                portraitPreset = TouchPreset.entries.find { it.name == o.optString("portraitPreset") },
             )
         }
 

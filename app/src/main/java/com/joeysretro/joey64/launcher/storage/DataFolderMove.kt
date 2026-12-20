@@ -35,6 +35,8 @@ object DataFolderMove {
         data object OldUnreadable : Outcome
         /** Not switched: the picked folder can't be written, overlaps the one in use, or the move failed. */
         data object Failed : Outcome
+        data object InPlay : Outcome
+        data object Unchanged : Outcome
     }
 
     /** A move under way, or the last one's outcome until the screen showing it takes it ([take]). */
@@ -49,6 +51,10 @@ object DataFolderMove {
         data class Done(val tree: String?, val outcome: Outcome) : State
     }
 
+    private val users = GameFolderUsers()
+    internal fun openGame() = users.openGame()
+    internal fun closeGame() = users.closeGame()
+
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -60,12 +66,20 @@ object DataFolderMove {
         val app = context.applicationContext
         synchronized(this) {
             if (_state.value is State.Moving) return false
+            if (!users.beginMove()) {
+                _state.value = State.Done(tree, Outcome.InPlay)
+                return true
+            }
             _state.value = State.Moving(tree)
         }
         scope.launch {
-            val outcome = to(app, tree) { phase ->
-                val current = _state.value as? State.Moving
-                if (current != null) _state.value = current.showing(phase)
+            val outcome = try {
+                to(app, tree) { phase ->
+                    val current = _state.value as? State.Moving
+                    if (current != null) _state.value = current.showing(phase)
+                }
+            } finally {
+                users.endMove()
             }
             _state.value = State.Done(tree, outcome)
         }
@@ -78,37 +92,60 @@ object DataFolderMove {
     }
 
     /** [tree] null: back to Joey64's own storage. A file that couldn't move stays where it was (the result counts it). */
-    suspend fun to(context: Context, tree: String?, progress: (Phase) -> Unit = {}): Outcome = withContext(Dispatchers.IO) {
+    private suspend fun to(context: Context, tree: String?, progress: (Phase) -> Unit = {}): Outcome = withContext(Dispatchers.IO) {
+        var transferStarted = false
+        var newGrant: String? = null
+        var lease: TextureDestination? = null
         try {
+            // Wait before taking a new grant or touching either tree. Keep the old folder
+            // selected if the writer cannot finish in time.
+            if (!SaveTransfer.awaitWrites()) return@withContext Outcome.Failed
             val target = if (tree == null) DataFolder.internal(context) else {
-                RomFolders.keep(context, tree.toUri(), write = true)
+                val uri = tree.toUri()
+                val alreadyHeld = context.contentResolver.persistedUriPermissions.any { it.uri == uri }
+                RomFolders.keep(context, uri, write = true)
+                if (!alreadyHeld) newGrant = tree
                 DataFolder.picked(context, tree.toUri())
             }
             val from = DataFolders.current(context)
+            // Keep a renewed permission for the selected tree. No probe or transfer is needed.
+            if (from.treeUri == target.treeUri) {
+                newGrant = null
+                // Repair a stale launcher mirror on selection after an interrupted write.
+                SettingsStore(context).setDataFolder(tree)
+                return@withContext Outcome.Unchanged
+            }
             if (!from.canMoveTo(target)) return@withContext Outcome.Failed
             // Before anything moves: a folder Joey64 can't write would take every file and keep none.
-            if (!canWrite(target.space)) {
-                if (tree != null) RomFolders.releaseIfUnused(context, tree)
-                return@withContext Outcome.Failed
-            }
+            if (!canWrite(target.space)) return@withContext Outcome.Failed
+            lease = TextureDestination.acquire(context.noBackupFilesDir) ?: return@withContext Outcome.Failed
             val old = DataFolders.treeUri(context)
             val oldReadable = from.isInternal || (from.space as? TreeSpace)?.readable() == true
-            val res = if (!oldReadable) null else {
-                SrmSync.pushAll(context)
-                // Into the old folder first, so the move takes them along.
-                com.joeysretro.joey64.states.GameStates.commitAllNow(context)
-                DataMover.settleSaves(from.space, target.space, DataMover.move(from.space, target.space, DataFolders.KINDS) { progress(Phase.Transferring) }, fromIsWorkingCopy = from.isInternal)
+            if (oldReadable && !SaveTransfer.prepare(context)) return@withContext Outcome.Failed
+            lease.clear()
+            transferStarted = true
+            val data = if (!oldReadable) null else DataMover.prepare(from.space, target.space, DataFolders.KINDS) {
+                progress(Phase.Transferring)
             }
-            // Covers (boxart/, CoverMirror) go along from one picked folder to another; the old folder kept them before.
-            // Not out of Joey64's own storage (files/boxart is where the library shows them from: the next box-art run
-            // copies them in) and not into it (it has its own).
-            val art = if (res == null || from.isInternal || target.isInternal) null
-                else DataMover.move(from.space, target.space, listOf(DataKind.BoxArt)) { progress(Phase.Transferring) }.also {
-                    JLog.i(TAG, "data folder: covers moved ${it.moved}, already there ${it.alreadyThere}, left ${it.conflicts.size}, failed ${it.failed.size}")
-                }
-            DataFolderRules.hideFromGallery(target.space, if (art != null) DataFolders.KINDS + DataKind.BoxArt else DataFolders.KINDS)
-            DataFolders.set(context, tree)
-            SettingsStore(context).setDataFolder(tree)
+            // Internal box art belongs to the library and is mirrored separately.
+            val covers = if (!oldReadable || from.isInternal || target.isInternal) null
+                else DataMover.prepare(from.space, target.space, listOf(DataKind.BoxArt)) { progress(Phase.Transferring) }
+            DataFolderRules.hideFromGallery(target.space, if (covers != null) DataFolders.KINDS + DataKind.BoxArt else DataFolders.KINDS)
+            if (!DataFolders.set(context, tree)) return@withContext Outcome.Failed
+            try {
+                SettingsStore(context).setDataFolder(tree)
+            } catch (e: Exception) {
+                if (!DataFolders.set(context, old)) JLog.e(TAG, "failed to restore folder after mirror error")
+                throw e
+            }
+            // The converter may only target a selection committed by both stores.
+            // Leave it invalid on failure. Its next kick republishes the active tree.
+            try { lease.publish(tree) }
+            catch (e: Exception) { JLog.w(TAG, "texture destination deferred until next kick: $e") }
+            val res = data?.let {
+                DataMover.settleSaves(from.space, target.space, it(), fromIsWorkingCopy = from.isInternal)
+            }
+            val art = covers?.invoke()
             // The settings' copy follows (2026-11-07).
             com.joeysretro.joey64.saves.SettingsMirror.moved(context, old) { progress(Phase.Loading) }
             // GPU drivers the user added: the new folder's come in (a reinstall), this install's go out.
@@ -132,16 +169,70 @@ object DataFolderMove {
             throw e
         } catch (e: Exception) {
             JLog.e(TAG, "data folder: move failed: $e"); Outcome.Failed
+        } finally {
+            lease?.close()
+            // After the first transfer the destination may hold the only copy of a save.
+            // Before that, return only a newly acquired permission unused by any other role.
+            if (!transferStarted) newGrant?.let { uri ->
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    try { RomFolders.releaseIfUnused(context, uri) }
+                    catch (e: Exception) { JLog.w(TAG, "data folder: grant cleanup failed: $e") }
+                }
+            }
         }
     }
 
-    /** A test file written and removed. */
-    private fun canWrite(space: FileSpace): Boolean = try {
-        val probe = listOf(".joey64-write-check")
-        space.openWrite(probe).use { it.write(0) }
-        space.delete(probe)
-        true
-    } catch (e: Exception) {
-        JLog.e(TAG, "data folder: can't write the picked folder: $e"); false
+    /** Exercise the same publish and read-back operations the move needs before touching a save. */
+    internal fun canWrite(space: FileSpace): Boolean {
+        val token = java.util.UUID.randomUUID().toString()
+        val part = listOf(".joey64-write-check-$token")
+        val published = listOf(".joey64-read-check-$token")
+        var owned: List<String>? = null
+        return try {
+            if (space.exists(part) || space.exists(published)) return false
+            val bytes = token.toByteArray()
+            space.openWrite(part).use {
+                owned = part
+                it.write(bytes)
+            }
+            if (!space.rename(part, published.last())) return false
+            owned = published
+            val matched = space.openRead(published)?.use { input ->
+                bytes.all { input.read() == it.toInt() } && input.read() == -1
+            } == true
+            val removed = space.delete(published) && !space.exists(published)
+            if (removed) owned = null
+            matched && removed
+        } catch (e: Exception) {
+            JLog.e(TAG, "data folder check failed: ${e.javaClass.simpleName}")
+            false
+        } finally {
+            owned?.let { path -> runCatching { space.delete(path) } }
+        }
     }
+}
+
+/** Both activities share the app process. A new screen can arrive before the previous one closes. */
+internal class GameFolderUsers {
+    private var games = 0
+    private var moving = false
+
+    @Synchronized fun openGame(): Boolean {
+        if (moving) return false
+        games++
+        return true
+    }
+
+    @Synchronized fun closeGame() {
+        check(games > 0)
+        games--
+    }
+
+    @Synchronized fun beginMove(): Boolean {
+        if (games != 0 || moving) return false
+        moving = true
+        return true
+    }
+
+    @Synchronized fun endMove() { moving = false }
 }
