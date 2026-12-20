@@ -1,11 +1,13 @@
 package com.joeysretro.joey64.saves
 
+import com.joeysretro.joey64.launcher.theme.ConsoleColour
 import com.joeysretro.joey64.R
 import androidx.annotation.StringRes
 import android.content.Context
 import com.joeysretro.joey64.JLog
 import com.joeysretro.joey64.launcher.data.LibraryDb
 import com.joeysretro.joey64.launcher.settings.SettingsStore
+import com.joeysretro.joey64.launcher.settings.GameBoyFolders
 import com.joeysretro.joey64.launcher.storage.DataKind
 import com.joeysretro.joey64.launcher.storage.FileCopy
 import com.joeysretro.joey64.launcher.storage.FileSpace
@@ -193,6 +195,8 @@ object AppBackup {
                 for (p in PREFS) put("prefs/$p.json", prefsToJson(context.getSharedPreferences(p, Context.MODE_PRIVATE).all).toString(1).toByteArray())
                 val s = SettingsStore(context).settings.first()
                 put("launcher.json", JSONObject().apply {
+                    GameBoyFolders.write(this, s.gbFolders)
+                    put("console_colour", s.consoleColour.name)
                     put("theme", s.theme.name); put("popup_theme", s.popupTheme.name)
                     put("download_box_art", s.downloadBoxArt); put("download_cheats", s.downloadCheats)
                     put("box_art_low", s.boxArtLow)
@@ -317,6 +321,8 @@ object AppBackup {
             launcher?.let { l ->
                 val store = SettingsStore(context)
                 ThemeChoice.entries.firstOrNull { it.name == l.optString("theme") }?.let { store.setTheme(it) }
+                store.restoreGbFolders(GameBoyFolders.read(l))
+                ConsoleColour.entries.firstOrNull { it.name == l.optString("console_colour") }?.let { store.setConsoleColour(it) }
                 PopupTheme.entries.firstOrNull { it.name == l.optString("popup_theme") }?.let { store.setPopupTheme(it) }
                 if (l.has("download_box_art")) store.setDownloadBoxArt(l.optBoolean("download_box_art"))
                 if (l.has("download_cheats")) store.setDownloadCheats(l.optBoolean("download_cheats"))

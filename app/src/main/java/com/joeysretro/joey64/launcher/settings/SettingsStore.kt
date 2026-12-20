@@ -1,5 +1,6 @@
 package com.joeysretro.joey64.launcher.settings
 
+import com.joeysretro.joey64.launcher.theme.ConsoleColour
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -60,6 +61,7 @@ data class LauncherSettings(
     val lookFor: LookFor = LookFor.Start,
     /** Once a day: the epoch day the folders were last read. */
     val lastLookDay: Long? = null,
+    val consoleColour: ConsoleColour = ConsoleColour.Joey64,
 )
 
 // A damaged file starts over from the defaults instead of throwing on every read (the launcher would close at each start;
@@ -88,6 +90,7 @@ class SettingsStore(context: Context) {
     val settings: Flow<LauncherSettings> = store.data.map { p ->
         LauncherSettings(
             theme = p[THEME]?.let { name -> ThemeChoice.entries.firstOrNull { it.name == name } } ?: ThemeChoice.Dark,
+            consoleColour = ConsoleColour.read(p[CONSOLE]),
             popupTheme = p[POPUP_THEME]?.let { name -> PopupTheme.entries.firstOrNull { it.name == name } } ?: PopupTheme.Dark,
             romFolders = p[ROM_FOLDERS] ?: emptySet(),
             gbFolders = p[GB_FOLDERS] ?: emptySet(),
@@ -114,10 +117,18 @@ class SettingsStore(context: Context) {
     }.onEach { lastSettings = it }
 
     suspend fun setTheme(choice: ThemeChoice) = store.edit { it[THEME] = choice.name }
+    suspend fun setConsoleColour(choice: ConsoleColour) = store.edit { it[CONSOLE] = choice.name }
     suspend fun setPopupTheme(choice: PopupTheme) = store.edit { it[POPUP_THEME] = choice.name }
     suspend fun addRomFolder(treeUri: String) = store.edit { it[ROM_FOLDERS] = (it[ROM_FOLDERS] ?: emptySet()) + treeUri }
     suspend fun removeRomFolder(treeUri: String) = store.edit { it[ROM_FOLDERS] = (it[ROM_FOLDERS] ?: emptySet()) - treeUri }
-    suspend fun addGbFolder(treeUri: String) = store.edit { it[GB_FOLDERS] = (it[GB_FOLDERS] ?: emptySet()) + treeUri }
+    suspend fun restoreGbFolders(trees: Set<String>) {
+        if (trees.isNotEmpty()) store.edit { it[GB_FOLDERS] = GameBoyFolders.merge(it[GB_FOLDERS].orEmpty(), trees) }
+    }
+    suspend fun addGbFolder(treeUri: String, previous: String?, readable: Boolean) = store.edit {
+        val before = it[GB_FOLDERS].orEmpty()
+        val after = GameBoyFolders.reconnect(before, previous, treeUri, readable)
+        if (before != after) it[GB_FOLDERS] = after
+    }
     suspend fun removeGbFolder(treeUri: String) = store.edit { it[GB_FOLDERS] = (it[GB_FOLDERS] ?: emptySet()) - treeUri }
     suspend fun setDataFolder(treeUri: String?) = store.edit { if (treeUri == null) it.remove(DATA_FOLDER) else it[DATA_FOLDER] = treeUri }
     suspend fun setDownloadBoxArt(on: Boolean) = store.edit { it[BOX_ART] = on }
@@ -143,6 +154,7 @@ class SettingsStore(context: Context) {
 
     private companion object {
         val THEME = stringPreferencesKey("theme")
+        val CONSOLE = stringPreferencesKey("console_colour")
         val POPUP_THEME = stringPreferencesKey("popup_theme")
         val ROM_FOLDERS = stringSetPreferencesKey("rom_folders")
         val GB_FOLDERS = stringSetPreferencesKey("gb_folders")

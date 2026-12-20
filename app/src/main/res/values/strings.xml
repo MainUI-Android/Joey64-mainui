@@ -263,6 +263,8 @@
     <string name="appearance_section_theme">Theme</string>
     <string name="appearance_section_language">Language</string>
     <string name="appearance_section_during_play">During play</string>
+    <string name="appearance_row_colours">Colours</string>
+    <string name="appearance_colours_text">Browse to preview a console colour. Select to keep it or go back to cancel.</string>
     <string name="appearance_row_theme">Theme</string>
     <string name="appearance_row_popups">Pop-ups</string>
     <string name="appearance_row_language">Language</string>
@@ -357,13 +359,13 @@
     <string name="saves_row_increment_keep">Save states to keep</string>
     <string name="saves_increment_off_help">Off: the save state hotkey writes over the slot in use. On: each save goes to a new slot, so earlier ones are kept.</string>
     <string name="saves_increment_on_help">On: each save state goes to a new slot after the newest one, counting up past 10. Off: the save state hotkey writes over the slot in use.</string>
-    <string name="saves_increment_keep_help">How many saved slots to keep. Past that, the oldest is deleted when a new one is made. 0 keeps every one.</string>
+    <string name="saves_increment_keep_help">How many saved slots to keep. Past that, the oldest is deleted when a new one is made. 0 keeps every save state. This can fill your storage.</string>
     <string name="saves_increment_keep_off">Turn on Increment save state automatically to use it.</string>
     <!-- %1$d the number kept. -->
     <string name="saves_increment_keep_n_help">%1$d. The oldest save state is deleted when a new one is made past %1$d.</string>
     <string name="saves_increment_unlimited">0 · unlimited</string>
     <string name="saves_increment_keep_sub">With Increment save state automatically on.</string>
-    <string name="saves_increment_keep_note_all">0 keeps every one.</string>
+    <string name="saves_increment_keep_note_all">0 keeps every save state. This can fill your storage.</string>
     <!-- %1$d the number kept. -->
     <string name="saves_increment_keep_note_n">0 keeps every one. Past %1$d, the oldest save state is deleted when a new one is made.</string>
     <string name="hint_by_ten">By 10</string>
@@ -976,8 +978,7 @@
     <string name="video_filter_ss">Supersampling</string>
     <string name="video_filter_lod">Native texture detail</string>
     <string name="video_filter_tr">Native 2D</string>
-    <string name="video_help_look_native">At Native, Auto keeps the N64\'s own edge smoothing and soft scaling: without them edges are jagged at this size.</string>
-    <string name="video_help_look">Auto is Sharp at 2x and up, Original at Native, where edge smoothing hides jagged edges. Original is the N64\'s own soft picture. Sharp turns off edge smoothing and soft scaling; Sharper, dither smoothing too.</string>
+    <string name="video_help_look">Auto uses Sharp. Original keeps the softer N64 picture. Sharp turns off edge smoothing and soft scaling. Sharper also turns off dither smoothing.</string>
     <string name="video_help_filter_aa">The N64\'s anti-aliasing on the edges of 3D shapes.</string>
     <string name="video_help_filter_bil">The N64\'s smooth scaling of the picture to the TV. Off is sharper.</string>
     <string name="video_help_filter_dith">Blurs away the dither pattern games use for colour. Off shows the grain.</string>
@@ -2585,13 +2586,13 @@
     <string name="video_choice_pacing_lowest">Lowest lag</string>
     <string name="video_choice_pacing_lowest_detail">Each frame shows as soon as it\'s ready.</string>
     <string name="video_choice_pacing_steady">Steady</string>
+    <string name="video_pacing_low_audio">On high refresh rate screens, Low audio latency uses Steady to avoid crackling. Your selection stays saved.</string>
     <string name="video_choice_pacing_steady_detail">Each frame shows for the same time. More lag.</string>
     <string name="video_choice_pacing_timed">Steady, less lag</string>
     <string name="video_choice_pacing_timed_detail">Steady, with frames timed to the screen</string>
     <!-- Auto's line: %1$s what Auto picks here (video_choice_pacing_lowest or _timed), %2$d the screen's refresh rate. -->
     <string name="video_choice_pacing_auto_detail">%1$s on this %2$d Hz screen</string>
     <!-- Look (the N64 filters' presets). -->
-    <string name="video_choice_look_auto_detail">Sharp at 2x and up, Original at Native</string>
     <string name="video_choice_look_original">Original</string>
     <string name="video_choice_look_original_detail">The N64\'s own soft picture</string>
     <string name="video_choice_look_sharp">Sharp</string>
@@ -2601,8 +2602,6 @@
     <string name="video_choice_look_custom">Custom</string>
     <!-- Look Auto's value: %1$s what it gives ("Auto · Sharp"). -->
     <string name="video_choice_look_auto_gives">Auto · %1$s</string>
-    <!-- %1$s what it gives, %2$s the resolution (video_choice_native or video_choice_times): "Auto · Sharp at 4x". -->
-    <string name="video_choice_look_auto_gives_at">Auto · %1$s at %2$s</string>
     <string name="video_choice_bob">Bob</string>
     <string name="video_choice_bob_detail">Smooth, a little flicker</string>
     <string name="video_choice_weave">Weave</string>
@@ -3956,6 +3955,8 @@
     <!-- First run: where Joey64 keeps your data (DataFolderStep.kt). -->
     <!-- A folder whose name can't be read. -->
     <string name="datafolder_picked">Picked folder</string>
+    <string name="datafolder_preparing">Preparing your data folder</string>
+    <string name="datafolder_loading">Loading your existing data</string>
     <string name="datafolder_moving">Moving your data</string>
     <string name="datafolder_failed_title">Couldn\'t use that folder</string>
     <string name="datafolder_failed_body">Joey64 couldn\'t write there. Pick another folder, or use app storage for now.</string>

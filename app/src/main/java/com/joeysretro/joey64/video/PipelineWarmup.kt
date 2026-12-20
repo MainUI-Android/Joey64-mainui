@@ -1,0 +1,260 @@
+package com.joeysretro.joey64.video
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import com.joeysretro.joey64.BundledDriverFile
+import com.joeysretro.joey64.CpuFeatures
+import com.joeysretro.joey64.GammaOsNano
+import com.joeysretro.joey64.GpuRules
+import com.joeysretro.joey64.GpuSwitches
+import com.joeysretro.joey64.JLog
+import com.joeysretro.joey64.NativeBridge
+import java.io.File
+
+/**
+ * Pipeline warm-up at library import (2026-12-17; Joey: "do it part of the rom import where we grab retroachievements
+ * box art etc"). A game's first start with an empty pipeline cache compiles parallel-RDP's pipelines while it plays
+ * (Duo 722 and Mangmi 650: about 0.6 s more to the first gameplay picture than a warm start). With the library's box-art
+ * and achievements step, [kick] starts [PipelineWarmupService] in its own process (:warm): it loads the driver a game
+ * start would use (Auto's pick, or Settings' bundled pick), sets the same GPU switches, and has the core build the known
+ * pipelines and a short list of common ones (assets/pipelines/common.bin) into that driver's cache file
+ * (files/system/Mupen64plus/parallel-rdp-pipeline-cache-<uuid>.bin), the file a game start loads. Once per install,
+ * GPU driver and resolution ([key]): a cache file already there is read and added to, and [done] remembers the run.
+ * A pipeline cache only skips compiles, so no game's output changes. No UI. A game start stops a warm-up
+ * still running ([stop]): the game builds what it needs itself, as before.
+ */
+object PipelineWarmup {
+    private const val TAG = "Joey64Warm"
+    const val LIST_ASSET = "pipelines/common.bin"
+
+    fun dir(ctx: Context) = File(ctx.filesDir, "warm").apply { mkdirs() }
+    fun doneFile(ctx: Context) = File(dir(ctx), "done.txt")
+    fun cacheFolder(ctx: Context) = File(ctx.filesDir, "system/Mupen64plus").apply { mkdirs() }
+
+    /**
+     * What a run depends on that the launcher can read without Vulkan: the install, Settings' renderer, driver and
+     * resolution, the driver Auto last ran here (the trial or the speed check can move it) and the system build (an OTA
+     * can bring a new system driver, whose cache is another file). A changed key warms again; a cache file is named by
+     * its driver's pipelineCacheUUID, so a wrong driver's never loads whatever the key says.
+     */
+    fun key(ctx: Context): String {
+        val v = VideoStore(ctx).forGame(null)
+        val install = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        val autoRan = ctx.getSharedPreferences("device", Context.MODE_PRIVATE).getString("driver", null) ?: "-"
+        val system = Integer.toHexString(Build.FINGERPRINT.hashCode())
+        // The picks noted as failed on this install (MainActivity's driver_failed): a pick failing after a warm-up moves
+        // the game to Auto's driver, so the warm-up runs again for that one (Mobile 10).
+        val failed = failedKey(ctx.getSharedPreferences("device", Context.MODE_PRIVATE).getString("driver_failed", null), install.toString())
+        return "$install|${v[VideoKey.Renderer]}|${v[VideoKey.Driver]}|${v.int(VideoKey.Resolution)}|$autoRan|$system|${PipelineRecords.count(ctx)}|$failed"
+    }
+
+    /** The last run's uuid, when it was for [key] and its cache file is still there. */
+    fun done(ctx: Context, key: String = key(ctx)): Boolean {
+        val line = try { doneFile(ctx).readText().trim() } catch (_: Exception) { return false }
+        return doneLine(line, key) { File(cacheFolder(ctx), "parallel-rdp-pipeline-cache-$it.bin").isFile }
+    }
+
+    /**
+     * [done] on the kept line "<key> <uuid|none> <rc> <ms> <what>[ retried]". A failed run (rc below 0: the cache
+     * couldn't be made, -8, or written, -7, or the driver didn't come up) counts as not done once, so the next library
+     * kick runs it again; its second failure in a row for the same key is marked [RETRIED] and then counts as done, so a
+     * setup that always fails doesn't start the service at every kick. Before this a failed run wrote "none" (no uuid in
+     * the native result) or the uuid of an older file still there, and both read as done for good (scaling 02 follow-up).
+     */
+    fun doneLine(line: String, key: String, cacheThere: (String) -> Boolean): Boolean {
+        val p = line.split(' ')
+        if (p.size < 2 || !sameKey(p[0], key)) return false
+        if ((p.getOrNull(2)?.toIntOrNull() ?: 0) < 0) return p.contains(RETRIED)
+        // "none": nothing to warm on this setup (GLideN64, a user driver, no driver loads)
+        return p[1] == "none" || cacheThere(p[1])
+    }
+
+    /** True when [line] is a failed run for [key]: the next failure for it is the retry ([doneLine]). */
+    fun failedBefore(line: String?, key: String): Boolean {
+        val p = line?.trim()?.split(' ') ?: return false
+        return p.size >= 3 && sameKey(p[0], key) && (p[2].toIntOrNull() ?: 0) < 0
+    }
+
+    const val RETRIED = "retried"
+
+    /** [AUTO_RAN] is left out when the run's GPU is one we test: there the warm-up never reads the driver Auto last ran. */
+    private fun sameKey(kept: String, now: String): Boolean {
+        val a = kept.split('|'); val b = now.split('|')
+        return a.size == b.size && a.indices.all { i -> a[i] == b[i] || (i == AUTO_RAN && a[i] == TESTED) }
+    }
+
+    /** [key]'s field of the driver Auto last ran, and what a run on a tested GPU writes there. */
+    const val AUTO_RAN = 4
+    const val TESTED = "tested"
+
+    /** The key a finished run keeps. */
+    fun keptKey(key: String, tested: Boolean): String =
+        if (!tested) key else key.split('|').toMutableList().also { if (it.size > AUTO_RAN) it[AUTO_RAN] = TESTED }.joinToString("|")
+
+    /** From the library's box-art and achievements step: starts the warm-up unless it ran for this setup. */
+    fun kick(ctx: Context) {
+        if (com.joeysretro.joey64.BuildConfig.DEBUG && File(ctx.filesDir, "dev_no_warmup").exists()) return
+        val app = ctx.applicationContext
+        try {
+            if (done(app)) return
+            app.startService(Intent(app, PipelineWarmupService::class.java))
+        } catch (e: Exception) {
+            // Not allowed to start a service now (the launcher went to the background): the next step tries again.
+            JLog.w(TAG, "pipeline warm-up not started: $e")
+        }
+    }
+
+    /**
+     * The driver the warm-up builds for, as the game screen will pick it. [pickId]: Settings' pick ("bundled" already
+     * made Auto's Turnip, else Gen8), null on Auto. A pick noted failed on this install ([failed]) or that this CPU or
+     * Android can't run is replaced as MainActivity does: the driver Auto last ran here ([autoRan]) unless it is the
+     * pick, else Auto's. Auto: our pick on the GPUs we test, elsewhere the one Auto last ran (in the chain), else the
+     * chain's first.
+     */
+    fun warmDriver(pickId: String?, failed: Map<String, String>, autoRan: String?, auto: GpuRules.Driver, chain: List<GpuRules.Driver>,
+                   tested: Boolean, cpuLse: Boolean, sdk: Int): GpuRules.Driver {
+        val pick = pickId?.let { GpuRules.Driver.byId(it) }
+        val pickFailed = pickId != null && (failed[pickId] != null || pick?.let { !GpuRules.runsOnCpu(it, cpuLse) || !GpuRules.runsOnOs(it, sdk) } == true)
+        if (pick != null && !pickFailed) return pick
+        if (pickFailed) return GpuRules.Driver.byId(autoRan)?.takeIf { it.id != pickId } ?: auto
+        return (if (tested) null else GpuRules.Driver.byId(autoRan)?.takeIf { it in chain }) ?: chain.firstOrNull() ?: GpuRules.Driver.SYSTEM
+    }
+
+    /** [key]'s last field: this install's failed picks, sorted, or "-". */
+    fun failedKey(driverFailed: String?, install: String): String =
+        GpuRules.failedPicks(driverFailed, install).toSortedMap().entries.joinToString(",") { "${it.key}:${it.value}" }.ifEmpty { "-" }
+
+    /** A game is starting: a warm-up still running ends (its process goes with it). */
+    fun stop(ctx: Context) {
+        try { ctx.applicationContext.stopService(Intent(ctx.applicationContext, PipelineWarmupService::class.java)) } catch (_: Exception) {}
+    }
+}
+
+/** Runs [PipelineWarmup]'s one job in the :warm process, then ends the process (a loaded driver stays loaded). */
+class PipelineWarmupService : Service() {
+    @Volatile private var worker: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        synchronized(this) {
+            if (worker == null) worker = Thread({ runOnce() }, "j64-warm").apply { start() }
+        }
+        return START_NOT_STICKY
+    }
+
+    /** Stopped (a game starting, or Android): the process ends at once, compiles and all; nothing half-written stays. */
+    override fun onDestroy() {
+        if (worker?.isAlive == true) {
+            JLog.i(TAG, "pipeline warm-up: stopped before the end")
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+        super.onDestroy()
+    }
+
+    private fun runOnce() {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        val ctx = applicationContext
+        val key = PipelineWarmup.key(ctx)
+        val result = try { warm(ctx) } catch (e: Throwable) { JLog.w(TAG, "pipeline warm-up failed: $e"); Result(null, -99, 0, "exception") }
+        // A result line for the tests and the next kick: "<key> <uuid|none> <rc> <ms> <what>", and " retried" on a
+        // failure that follows a failure for the same key (PipelineWarmup.doneLine: one retry, then done)
+        try {
+            val file = PipelineWarmup.doneFile(ctx)
+            val kept = PipelineWarmup.keptKey(key, result.tested)
+            val again = result.rc < 0 && PipelineWarmup.failedBefore(file.takeIf { it.isFile }?.readText(), kept)
+            file.writeText("$kept ${result.uuid ?: "none"} ${result.rc} ${result.ms} ${result.what}${if (again) " " + PipelineWarmup.RETRIED else ""}\n")
+            if (result.rc < 0) JLog.w(TAG, "pipeline warm-up: rc ${result.rc}, ${if (again) "failed again: not retried until the setup changes" else "retried at the next library kick"}")
+        } catch (_: Exception) {}
+        stopSelf()
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    private class Result(val uuid: String?, val rc: Int, val ms: Long, val what: String, val tested: Boolean = false)
+
+    private fun warm(ctx: Context): Result {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        fun none(why: String): Result { JLog.i(TAG, "pipeline warm-up: nothing to do ($why)"); return Result(null, 2, 0, why.replace(' ', '_')) }
+        val video = VideoStore(ctx).forGame(null)
+        if (video[VideoKey.Renderer] == "gliden64") return none("GLideN64 picked")
+        val upscale = video.int(VideoKey.Resolution)
+        // As MainActivity.setupGpu: the system driver's GPU, Auto's driver (or Settings' bundled pick), the same switches.
+        for (st in GpuRules.beforeDriver(Build.MODEL)) if (!st.coreOption) android.system.Os.setenv(st.key, st.value, true)
+        val kgsl = try { File("/sys/class/kgsl/kgsl-3d0/gpu_model").readText().trim().takeIf { it.isNotEmpty() } } catch (_: Exception) { null }
+        val system = parse(NativeBridge.probeVulkan(false)) ?: return none("no Vulkan")
+        val systemFamily = GpuRules.family(system.vendor, system.name, kgsl)
+        val cpuLse = CpuFeatures.lse()
+        val pageSize = try { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) } catch (_: Exception) { 4096L }
+        val chain = GpuRules.chain(systemFamily, Build.VERSION.SDK_INT, upscale, pageSize, cpuLse).value
+        val auto = GpuRules.autoDriver(systemFamily, upscale).value
+        val devicePrefs = ctx.getSharedPreferences("device", MODE_PRIVATE)
+        val install = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
+        // Settings' pick as MainActivity reads it: "bundled" is Auto's Turnip (else Gen8), then the failure map and the
+        // CPU and Android checks for that id. A pick that failed or can't run here warms what the game will run instead:
+        // the driver Auto last ran here unless it is the pick, else Auto's (Mobile 10).
+        val pickId: String? = when (val v = video[VideoKey.Driver]) {
+            "auto", "" -> null
+            "bundled" -> auto.id.takeIf { auto != GpuRules.Driver.SYSTEM } ?: "turnip"
+            else -> { if (v.startsWith(UserDriver.PREFIX)) return none("a driver added by the user"); v }
+        }
+        val driver = PipelineWarmup.warmDriver(pickId, GpuRules.failedPicks(devicePrefs.getString("driver_failed", null), install),
+            devicePrefs.getString("driver", null), auto, chain, GpuRules.tested(systemFamily), cpuLse, Build.VERSION.SDK_INT)
+        var custom: Probe? = null
+        if (driver.asset != null) {
+            val lib = BundledDriverFile.get(ctx, driver.asset) ?: return none("driver not bundled")
+            val tmp = File(ctx.cacheDir, "gpu_tmp_warm").apply { mkdirs() }
+            NativeBridge.setVulkanDriver("${lib.parent}/", lib.name, "${ctx.applicationInfo.nativeLibraryDir}/", "${tmp.absolutePath}/")
+            custom = parse(NativeBridge.probeVulkan(true)) ?: return none("driver does not load")
+        }
+        val gpu = custom ?: system
+        val family = GpuRules.family(gpu.vendor, gpu.name, kgsl)
+        val cpuinfo = try { File("/proc/cpuinfo").readText() } catch (_: Exception) { null }
+        val renderer = GpuRules.autoRenderer(system.vk11, system.parallel, custom != null, family, GpuRules.littleCoresOnly(cpuinfo), upscale)
+        if (renderer.value != "parallel" && video[VideoKey.Renderer] != "parallel") return none("GLideN64 on this GPU")
+        val settings = GpuSwitches.apply(GpuRules.settings(family, GpuRules.littleCoresOnly(cpuinfo), GammaOsNano.prop("ro.board.platform"),
+            VideoKey.refreshRate, upscale, GpuRules.equalCores(cpuinfo)), GpuSwitches.cached(ctx), family)
+        for (st in settings) if (!st.coreOption) android.system.Os.setenv(st.key, st.value, true)
+        // Debug: files/dev_warm_env (KEY=VALUE lines) for the warm-up's core, e.g. N64_RDP_COMPILE_LOG=1 to log each build
+        // with its thread (scaling 04, 08, 11: duplicate builds, the depth record on Mali, when the helpers start).
+        if (com.joeysretro.joey64.BuildConfig.DEBUG) try {
+            File(ctx.filesDir, "dev_warm_env").readLines().map { it.trim() }.filter { '=' in it && !it.startsWith("#") }
+                .forEach { android.system.Os.setenv(it.substringBefore('='), it.substringAfter('='), true) }
+        } catch (_: Exception) {}
+        val core = listOf("libjoey64_libretro_android.so", "libmupen64plus_next_libretro_android.so")
+            .map { File(ctx.applicationInfo.nativeLibraryDir, it) }.firstOrNull { it.exists() } ?: return none("no core")
+        val list = File(PipelineWarmup.dir(ctx), "common.bin")
+        val common = try { ctx.assets.open(PipelineWarmup.LIST_ASSET).use { i -> list.outputStream().use { i.copyTo(it) } }; list.absolutePath } catch (_: Exception) { null }
+        // Then the library's per-game records for this GPU class (PipelineRecords; none unless fetched).
+        val active = GpuRules.effectiveUpscale(upscale, family, custom != null, driver, gpu.rangeMb)
+        val cls = PipelineRecords.gpuClass(PipelineRecords.coreId(ctx) ?: "nocore", driver.id, family, active)
+        val games = PipelineRecords.listsFor(ctx, cls)
+        val listPath = (listOfNotNull(common) + games.map { it.absolutePath }).joinToString(":").ifEmpty { null }
+        val helpers = (Runtime.getRuntime().availableProcessors() / 2 - 1).coerceIn(0, 3)
+        JLog.i(TAG, "pipeline warm-up: ${driver.id} on ${gpu.name}, ${active}x, requested=${upscale}x rangeMB=${gpu.rangeMb}, list ${if (common != null) list.length() / 88 else 0}, ${games.size} game lists ($cls, ${games.sumOf { it.length() }} bytes), $helpers helpers")
+        // force: a cache file already there (games played, or a warm-up at another resolution) is read and added to, not
+        // left as it is: a resolution change after a warm-up found the file there and built nothing (Codex review 12-17).
+        val out = NativeBridge.warmPipelines(core.absolutePath, PipelineWarmup.cacheFolder(ctx).absolutePath, listPath, active, helpers, true)
+        val rc = out.substringBefore('|').toIntOrNull() ?: -99
+        val what = out.substringAfter('|')
+        val uuid = Regex("uuid=([0-9a-f]{32})").find(what)?.groupValues?.get(1)
+        val ms = android.os.SystemClock.elapsedRealtime() - t0
+        JLog.i(TAG, "pipeline warm-up: rc $rc in $ms ms: $what")
+        return Result(uuid, rc, ms, "${driver.id},${what.replace(' ', ',')}", GpuRules.tested(systemFamily))
+    }
+
+    /** probeVulkan's "vendor|major.minor|storage|range|name|driver": vendor, name, (Vulkan 1.1, can run parallel-RDP). */
+    private data class Probe(val vendor: Int, val name: String, val vk11: Boolean, val parallel: Boolean, val rangeMb: Int)
+
+    private fun parse(s: String): Probe? {
+        val p = s.split('|', limit = 6).takeIf { it.size >= 5 } ?: return null
+        val v = p[1].split('.').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return null
+        val vk11 = v[0] > 1 || (v[0] == 1 && v[1] >= 1)
+        val storage = p[2].toIntOrNull() ?: -1
+        return Probe(p[0].toIntOrNull() ?: return null, p[4], vk11, vk11 && storage >= 0, p[3].toIntOrNull() ?: 0)
+    }
+
+    private companion object { const val TAG = "Joey64Warm" }
+}

@@ -48,7 +48,7 @@ public:
     // Stats since the last call: mean ring fill and target in ms, underrun callbacks. keepingUp =
     // the emulation ran at full speed meanwhile: underruns then raise the target by 10 ms (devices
     // whose frames sometimes miss a vsync need more queued), up to kMaxTargetMs.
-    void takeStats(bool keepingUp, double& fillMs, double& targetMs, int& underruns);
+    void takeStats(bool keepingUp, double& fillMs, double& targetMs, int& underruns, double emulatedSecs = -1.0);
     // Underruns since the last takeStats (N64_FRAME_TRACE).
     int underrunsNow() const { return underruns_.load(std::memory_order_relaxed); }
     // Audio frames per second since the last call: from the game (write) and taken by the device's callbacks. The
@@ -60,6 +60,7 @@ public:
     unsigned occupancyPct() const { return target_ ? (unsigned)std::min<size_t>(100, fill() * 100 / target_) : 100; }
     // Whether the ring ran dry since the last call: a game below full speed drains it within each slow frame, so the
     // fill seen before a frame can still look healthy (Duo at 70% speed: 15 of 20 ms on average, 824 underruns in 5 s).
+    unsigned totalUnderruns() const { return underrunsTotal_.load(std::memory_order_relaxed); }
     bool ranDrySinceLastAsked() { unsigned n = underrunsTotal_.load(std::memory_order_relaxed); bool dry = n != dryAsked_; dryAsked_ = n; return dry; }
 
 private:
@@ -144,6 +145,8 @@ private:
     bool resumeDropOn_ = true;
     int resumeFrames_ = 0;   // frames waitForRoom let through since the resume
     std::atomic<long long> srcFrames_{0}, outFrames_{0}; // takeRates
+    std::atomic<long long> srcWin_{0}, outWin_{0}, shortWin_{0};       // the same per takeStats window (source gaps, see takeStats)
+    bool sourceGuard_ = true;
     double fillSum_ = 0; int fillCount_ = 0;
     double baseStep_ = 1.0;  // nominal source frames per output frame
     double drcI_ = 0;        // integral part of the rate correction

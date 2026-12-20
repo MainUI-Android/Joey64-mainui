@@ -134,6 +134,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     override fun onCreate(savedInstanceState: Bundle?) {
         com.joeysretro.joey64.video.ScreenRefresh.update(this)
         super.onCreate(savedInstanceState)
+        val firstLaunch = rg353pRenderer.fresh(savedInstanceState != null)
         LogFiles.start(this, intent)
         Controllers.init(this)
         // The pause menu's Game settings lists only this GPU family's drivers too (VideoChoices.driversFor).
@@ -179,6 +180,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         requestUnbufferedJoystick(late = false)
         registerDebugStick()
 
+        // A pipeline warm-up still running (video/PipelineWarmup, :warm) ends: the game builds what it needs itself.
+        com.joeysretro.joey64.video.PipelineWarmup.stop(this)
         // The bundled core (devtools/bundle-core.sh); older test builds still carry it under upstream's file names.
         val coreFile = listOf("libjoey64_libretro_android.so", "libmupen64plus_next_libretro_android.so", "mupen64plus_next_libretro_android.so")
             .map { File(applicationInfo.nativeLibraryDir, it) }
@@ -220,6 +223,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                 settingsEnvKeys.add(k)
             }
         // Driver and renderer by GPU (setupGpu), or Settings › Video's choice. Override with: am start ... --es renderer parallel|gliden64
+        beginEvidence(knownMd5())
+        session?.action("driver")
         val renderer = setupGpu()
         // The trial's driver can't work here: the game screen is starting again with the next one.
         if (trialRestarting) return
@@ -241,7 +246,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         // Settings › Video: resolution and the N64 video filters (core options), the picture's shape, integer
         // scaling, black frames, colour and sharpening. The dev switches below still win.
         // A netplay room renders at 1x whatever is asked (the host answers the core so, 2026-11-10): the stats
-        // overlay says 1x there, and Look Auto gives Original (lookScale).
+        // overlay says 1x there.
         val room1x = android.system.Os.getenv("N64_NETPLAY") != null || android.system.Os.getenv("N64_NETPLAY_SERVE") != null
         // A RetroArch preset whose first pass takes the source size gets the game at native 1x (2026-12-06, "Native
         // when preset asks"); the Resolution row says so while one is on. Read at start, as Resolution is.
@@ -250,8 +255,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         slangNativeAtStart = slangNative
         if (slangNative) JLog.i(TAG, "shader: ${video[com.joeysretro.joey64.video.VideoKey.Shader]} takes the source size, so the game draws at native 1x for it")
         val native1x = room1x || slangNative
-        if (native1x) lookScale = 1
-        val vApply = com.joeysretro.joey64.video.VideoApply.of(video, renderer == "parallel", lookScale ?: video.int(com.joeysretro.joey64.video.VideoKey.Resolution))
+        val vApply = com.joeysretro.joey64.video.VideoApply.of(video, renderer == "parallel")
         for ((k, v) in vApply.coreOptions) NativeBridge.setOption(k, if (slangNative && k == UPSCALE_KEY) "1x" else capUpscaling(k, v))
         // The stats overlay's "parallel-RDP 2x" (after the Duo's cap; a dev --es opts upscale isn't shown).
         statsRenderer = if (renderer == "parallel") "parallel-RDP " + (if (native1x) "1x" else capUpscaling("mupen64plus-parallel-rdp-upscaling",
@@ -286,9 +290,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                 statsRenderer = "parallel-RDP $up"; playUpscale = up
             }
         }
+        rg353pEligible.set(rg353pRenderer.eligible(firstLaunch,
+            video[com.joeysretro.joey64.video.VideoKey.Resolution], vApply.coreOptions[UPSCALE_KEY], playUpscale,
+            parallel && !native1x && !roomPlay))
         // Dev: --es cheats "D11E3184 2881,811E3184 2001;<next cheat>"
         devString("cheats")?.split(';')?.filter { it.isNotBlank() }?.forEach { NativeBridge.addCheat(it) }
+        session?.action("core")
         if (!NativeBridge.loadCore(coreFile.absolutePath, sys.absolutePath, saves.absolutePath)) {
+            session?.note("reason", "load")
             JLog.e(TAG, "Core failed to load: $coreFile"); finish()
         }
     }
@@ -626,7 +635,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                 pop("rewind", InGamePopup.Kind.Problem, getString(R.string.ingame_rewind_title), getString(R.string.ingame_rewind_off), getString(R.string.ingame_rewind_off_line))
                 return
             }
-            sessionMark(); rewindHeld = true; rewindEndShown = false
+            sessionMark()
+            session?.interruptPlay()
+            rewindHeld = true; rewindEndShown = false
             if (fastForward) { ffHeld = false; setFastForward(false) }
             NativeBridge.setRewinding(true)
             fpsHandler.removeCallbacks(rewindPoll)
@@ -784,6 +795,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         val userDriver = userPick?.takeIf { dev == null && devString("driver") == null && autoInstead == null }
         userDriver?.let { JLog.i(TAG, "GPU: user driver ${it.name} ${it.version} (${it.library}, md5 ${it.md5}, from ${it.from})") }
         val lib = dev ?: userDriver?.lib ?: stepDriver.asset?.let { bundledDriver(it) }
+        session?.put("gpu", system?.name.orEmpty())
+        driverEvidence(if (userDriver != null) "user" else stepDriver.id, lib)
         if (speedTry != null && stepDriver.asset != null && lib == null) { speedFailNow("not in this build"); return "gliden64" }
         // A bundled driver this build doesn't have: the trial moves on (no game start spent on it)
         if (dev == null && trialOn && !trialPick!!.good && level < chain.value.size && stepDriver.asset != null && lib == null) {
@@ -809,6 +822,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                     GpuRules.withFailedPick(devicePrefs.getString("driver_failed", null), install, userDriver?.value ?: stepDriver.id, why)).commit()
                 JLog.w(TAG, "GPU driver ${userDriver?.name ?: stepDriver.shown} picked in Settings: ${GpuRules.failedLabel(why)}; starting again with Auto's pick")
                 trialRestarting = true
+                plannedRestart("settings", if (why == GpuRules.LOAD) "load" else "unsupported")
                 finish()
                 RestartActivity.restart(this, trialNextStart())
                 return "gliden64"
@@ -869,6 +883,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             }
         }
         driverIdNow = when { custom == null -> "system"; dev != null -> "custom"; userDriver != null -> "user"; else -> stepDriver.id }
+        session?.put("driver", if (userDriver == null) statsDriver else "User driver")
+        if (custom == null) driverEvidence("system", null)
         userDriverNow = userDriver?.takeIf { custom != null }
         val cpuinfo = try { File("/proc/cpuinfo").readText() } catch (e: Exception) { null }
         val rendererPick = GpuRules.autoRenderer(gpu != null && gpu.vulkan11, gpu != null && gpu.canParallel, custom != null, gpuFamily,
@@ -960,6 +976,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         if (!t.fail(reason, anyGame = true)) return
         JLog.w(TAG, "GPU trial: $name $reason, starting again with the next driver")
         trialRestarting = true
+        plannedRestart("trial", when (reason) {
+            "not in this build" -> "missing"
+            "doesn't load on this GPU", GpuRules.LOAD -> "load"
+            else -> "unsupported"
+        })
         finish()
         RestartActivity.restart(this, trialNextStart())
     }
@@ -984,6 +1005,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         speed?.failed(t.level, true)
         JLog.w(TAG, "GPU speed: ${chainName(t.level)} $reason, starting again with ${chainName(speedGood)}")
         trialRestarting = true
+        plannedRestart("trial", when (reason) {
+            "not in this build" -> "missing"
+            "doesn't load on this GPU", GpuRules.LOAD -> "load"
+            else -> "unsupported"
+        })
         finish()
         RestartActivity.restart(this, trialNextStart())
     }
@@ -1204,7 +1230,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         sessionEnd = "next"
         keepRecovery = true
         stateHandler.removeCallbacks(recoveryTick)
-        endSession()
+        plannedRestart("trial", "noPicture")
         if (owner === this) { NativeBridge.stop(); owner = null }
         finish()
         RestartActivity.restart(this, trialNextStart())
@@ -1336,6 +1362,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                 swapPickFailed = null
                 fail()
                 trialRestarting = true
+                plannedRestart("swapWatch", "swapchain")
                 finish()
                 RestartActivity.restart(this@MainActivity, trialNextStart())
                 return
@@ -1363,9 +1390,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             val total = ((raw ushr 16) and 0xffff).toInt()
             val state = ((raw ushr 32) and 0xff).toInt()
             val o = overlay
-            if (state != 0 && prepSeenAt == 0L) prepSeenAt = now
+            if (state != 0 && prepSeenAt == 0L) { prepSeenAt = now; session?.action("shader") }
             val over = NativeBridge.framesDrawn() > 0 || (state == 0 && prepSeenAt != 0L)
             if (over || now - prepStartedAt > PREP_WATCH_MAX_MS) {
+                if (over) session?.action("render")
                 // Timed out with the core still waiting: skip what is left (it builds while the game runs), so taking
                 // the window down doesn't leave a black screen with no Skip.
                 if (!over && state != 0) {
@@ -1662,8 +1690,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private var parallel = false
     /** --ez sharp / sharp2 (dev): they set the N64 filters themselves, so Game settings leaves those alone. */
     private var devSharp = false
-    /** The scale Look Auto goes by when it isn't the Resolution row's (1 in a netplay room); the caps never take 2x and up below 2x. */
-    private var lookScale: Int? = null
     /** The ROM and save name the game started with, for Restart now. */
     private var startRom: String? = null
     private var startSave: String? = null
@@ -1748,9 +1774,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         applyPicture()
         applyWindowVideo()
         if (!devSharp) {
-            val scale = playScale() // the Upscale hotkeys' resolution too (settings audit 2026-12-10)
-            val was =com.joeysretro.joey64.video.VideoApply.of(before, parallel, scale)
-            val now = com.joeysretro.joey64.video.VideoApply.of(next, parallel, scale)
+            val was = com.joeysretro.joey64.video.VideoApply.of(before, parallel)
+            val now = com.joeysretro.joey64.video.VideoApply.of(next, parallel)
             val changed = now.coreOptions.filter { (k, v) -> was.coreOptions[k] != v }
             if (changed.isNotEmpty()) {
                 NativeBridge.setOptionsLive(changed.keys.toTypedArray(), changed.map { (k, v) -> capUpscaling(k, v) }.toTypedArray())
@@ -1886,7 +1911,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             putExtra(EXTRA_HARDCORE_PLAY, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        endSession()
+        plannedRestart("settings", "hardcore")
         if (owner === this) { NativeBridge.stop(); owner = null }
         finish()
         RestartActivity.restart(this, next)
@@ -1910,7 +1935,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             // Always saved, Save on quit or not: the restart loads it straight back. As the recovery state, so the quit
             // saves stay as they were (code audit 3, M1: each restart pushed the oldest kept one out); the restarted
             // game replaces or clears it as any play does.
-            val saved = !fresh && !startLoadFailed && !roomPlay && st.saveRecovery()
+            val saved = !fresh && !startLoadFailed && !roomPlay && stateAction("recovery") { st.saveRecovery("restart") }
             if (saved) keepRecovery = true
             JLog.i(TAG, "game settings: restarting for the new settings, ${if (fresh) "fresh (no state)" else "its state ${if (saved) "kept as the recovery state" else "not written"}"}")
             runOnUiThread {
@@ -1933,7 +1958,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                     putExtra(EXTRA_WAS_HARDCORE, saved && com.joeysretro.joey64.achievements.RaHardcore.on())
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                endSession()
+                plannedRestart("settings", "settings")
                 if (owner === this) { NativeBridge.stop(); owner = null }
                 finish()
                 RestartActivity.restart(this, next)
@@ -2203,8 +2228,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         val f = value.removeSuffix("x").toIntOrNull() ?: return value
         // Dev: --ez nocap true lifts the caps, to try other drivers
         if (devFlag("nocap")) return value
-        var top = GpuRules.upscaleTop(gpuFamily, customDriverInUse, bundledDriverInUse).value
-        if (storageRangeMb > 0) while (top > 1 && 8 * top * top > storageRangeMb) top /= 2
+        val top = GpuRules.effectiveUpscale(f, gpuFamily, customDriverInUse, bundledDriverInUse, storageRangeMb)
         if (f <= top) return value
         JLog.w(TAG, "parallel-RDP upscaling $value capped at ${top}x on $gpuName (storage buffer range $storageRangeMb MB)")
         return "${top}x"
@@ -2228,24 +2252,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     }
 
     /** A driver bundled in assets/drivers/, copied out once per app install/update; null if not bundled. */
-    private fun bundledDriver(name: String): File? {
-        val dst = File(gpuDriverDir, name)
-        val stamp = File(gpuDriverDir, "$name.stamp")
-        val version = packageManager.getPackageInfo(packageName, 0).lastUpdateTime.toString()
-        if (dst.exists() && stamp.exists() && stamp.readText() == version) return dst
-        return try {
-            dst.parentFile?.mkdirs()
-            val tmp = File(gpuDriverDir, "$name.part")
-            assets.open("drivers/$name").use { i -> tmp.outputStream().use { i.copyTo(it) } }
-            // Stamped only once the new copy is in place: a failed rename left the old (or no) driver stamped as this
-            // version's (code audit 3, p1 L8). Not stamped, the next start copies it again.
-            if (!tmp.renameTo(dst)) { tmp.delete(); JLog.e(TAG, "Driver $name: can't put the new copy in place"); return dst.takeIf { it.exists() } }
-            stamp.writeText(version)
-            dst
-        } catch (e: java.io.IOException) {
-            JLog.w(TAG, "Driver $name is not bundled"); null
-        }
-    }
+    private fun bundledDriver(name: String): File? = BundledDriverFile.get(this, name)
 
     /**
      * [path] when it is a file in Joey64's own external folder (Android/data/<package>, read by path with no grant; the
@@ -2725,6 +2732,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         held?.let { h -> if (!h.ready) { h.whenDrawn { if (destroyed) return@whenDrawn; if (surfaceUp) launchGame(p) else prepared = p }; return } }
         val rom = p.rom; val saveName = p.saveName; val ddCart = p.ddCart
         gameMd5 = p.md5
+        beginEvidence(p.md5)
         // A start the library didn't make (a frontend such as ES-DE or Daijisho, a file manager): the library never saw
         // it start, so this play is recorded here when the game screen ends (2026-12-02: "Frontend launched games
         // don't show recently played"). Library starts carry EXTRA_MD5 and are recorded by the library (LibraryModel.started).
@@ -2741,7 +2749,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         applyAudio(saveName)
         savesOpts = p.savesOpts
         // Settings › Emulation: Overclock, CPU core, Expansion Pak (never Off for a game that needs it). --es opts wins.
-        val code = romGameCode(if (RomFiles.isDiskName(rom)) ddCart ?: "" else rom)
+        val header = romHeader(if (RomFiles.isDiskName(rom)) ddCart ?: "" else rom, "emulation")
+        val code = header?.gameCode
+        // A beta dumped with a blank header code gets its release's (RomCodes): the host writes it into the copy the core
+        // is given, so the core and host treat it as that game (its VRU, save type, game-list entry, renderer and RSP
+        // lists). Unset for other games, since a process can start more than one. --es env N64_GAME_CODE wins.
+        if (devString("env")?.contains("N64_GAME_CODE=") != true) {
+            if (header?.codeFromTable == true && code != null) {
+                android.system.Os.setenv("N64_GAME_CODE", code, true)
+                JLog.i(TAG, "game code: the header has none, $code from the table")
+            } else android.system.Os.unsetenv("N64_GAME_CODE")
+        }
         gameCode = com.joeysretro.joey64.video.GameCrop.keyOf(code, gameMd5) // header code, or the MD5 key of a game with none
         // Trim the game's border: one border for the whole play, the measured one when we have it (GameTrim).
         val trim = com.joeysretro.joey64.video.GameTrim.of(this, code)
@@ -2757,9 +2775,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         // A VI refresh set for this play is start-only in the core too (read only at start, kept by a reset), and Hardcore
         // plays use Auto: Hardcore turned on mid-game restarts fresh for it as for 2x / 4x (settings audit 2026-12-10, H1).
         val viSet = emuAtStart[com.joeysretro.joey64.emulation.EmuKey.ViRefresh].toIntOrNull() != null && !roomPlay
-        overclockedPlay = (ocDrops || viSet) && !hc
-        overclockSetAside = ocDrops && hc
-        if (overclockSetAside) {
+        // A game that hangs at boot with count per op 1 (CountPerOpOne) plays its 2x / 4x at Normal too, and gets no 60 fps speed-up.
+        val ocHangs = com.joeysretro.joey64.emulation.CountPerOpOne.hangs(code)
+        if (ocHangs && ocDrops && !hc) JLog.i(TAG, "Overclock ${emuAtStart[com.joeysretro.joey64.emulation.EmuKey.Overclock]} not used: this game hangs at boot with count per op 1, Normal speed for this play")
+        overclockedPlay = ((ocDrops && !ocHangs) || viSet) && !hc
+        overclockSetAside = ocDrops && (hc || ocHangs)
+        if (overclockSetAside && hc) {
             JLog.i(TAG, "Hardcore: Overclock ${emuAtStart[com.joeysretro.joey64.emulation.EmuKey.Overclock]} not used, Normal speed for this play")
             hardcoreStartPops += InGamePopup("hcoverclock", InGamePopup.Kind.Hardcore, getString(R.string.ingame_hardcore_label), getString(R.string.ingame_hardcore_overclock_off),
                 getString(R.string.ingame_hardcore_overclock_line))
@@ -2780,13 +2801,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                 null -> {}
             }
         } catch (x: Exception) { JLog.e(TAG, "Expansion Pak marker: $x") }
-        val eApply = com.joeysretro.joey64.emulation.EmuApply.of(emuAtStart, pakNeededNow || keepEight, hc, room = roomPlay)
+        val eApply = com.joeysretro.joey64.emulation.EmuApply.of(emuAtStart, pakNeededNow || keepEight, hc, room = roomPlay, gameCode = code)
         val devOpts = devString("opts").orEmpty()
         for ((k, v) in eApply.coreOptions) if (!devOpts.contains("$k=")) NativeBridge.setOption(k, v)
         if (eApply.coreOptions.isNotEmpty()) JLog.i(TAG, "emulation ($code): ${eApply.coreOptions}")
         // A 60 fps code makes the game's CPU work harder: the CPU runs at counter factor 1 (the smoother timing's
         // CountPerOp=1), unless Overclock is set or --es opts sets it.
-        if (p.extras.fps && !eApply.overclockSet && !devOpts.contains("mupen64plus-CountPerOp=")) NativeBridge.setOption("mupen64plus-CountPerOp", "1")
+        if (p.extras.fps && !eApply.overclockSet && !ocHangs && !devOpts.contains("mupen64plus-CountPerOp=")) NativeBridge.setOption("mupen64plus-CountPerOp", "1")
         if (p.extras.shape != null) applyVideoDisplay()
         JLog.i(TAG, "widescreen / 60 fps: ${p.extras.log}")
         // RetroAchievements: signs in with the kept account first, so the game is identified as it loads.
@@ -2863,7 +2884,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         trial?.begin()
         if (speedTry != null) speed?.begin()
         NativeBridge.workTotals(workBase)
-        if (NativeBridge.loadGame(rom, saveName)) {
+        session?.action("startup")
+        if (NativeBridge.loadGame(rom, saveName, rg353pEligible.getAndSet(false) && playUpscale == "1x")) {
             NativeBridge.start(); started = true; owner = this; gameLoaded = true
             // No Vulkan GPU: the reports name the chip by the GL context's renderer (Android 10-11 has no SoC name).
             val gl = if (!parallel && gpuName.isEmpty()) NativeBridge.glInfo().split('|', limit = 2) else emptyList()
@@ -2897,6 +2919,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
 
     /** The game couldn't start (no ROM, a cartridge that didn't unpack, the core refused it): back to what started it, not a black screen. */
     private fun notStarted(cart: Boolean, why: com.joeysretro.joey64.launcher.GameStartFailed.Why) {
+        session?.note("reason", "refused")
         JLog.e(TAG, "the game didn't start (${why.name}), closing the game screen")
         held?.hide()
         if (cart) intent?.let { com.joeysretro.joey64.launcher.GameStartFailed.diskNeedsCart(it) }
@@ -3028,11 +3051,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         }
         when (val which = startLoad()) {
             null -> {}
-            STATE_AUTO -> stateHandler.post { startLoadFailed = !st.load(StateSlots.AUTO) }
-            STATE_RECOVERY -> stateHandler.post { startLoadFailed = !st.loadRecovery() }
+            STATE_AUTO -> stateHandler.post { startLoadFailed = !stateAction("stateLoad") { st.load(StateSlots.AUTO) } }
+            STATE_RECOVERY -> stateHandler.post { startLoadFailed = !stateAction("stateLoad") { st.loadRecovery() } }
             // The Saves page's Play from here: "slot:<n>", StateSlots' number.
             else -> which.removePrefix(STATE_SLOT).toIntOrNull()?.takeIf { which.startsWith(STATE_SLOT) }
-                ?.let { n -> stateHandler.post { startLoadFailed = !st.load(n) } }
+                ?.let { n -> stateHandler.post { startLoadFailed = !stateAction("stateLoad") { st.load(n) } } }
                 ?: JLog.e(TAG, "states: unknown state to load: $which")
         }
         // The held picture goes once the loaded state's own frames are drawn (after the load on the same thread), or
@@ -3080,7 +3103,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     // Send reports on: this play session (time at normal speed, frames run and drawn) goes to files/reports,
     // and the library sends it with the next report. Off: nothing is recorded. Dev starts (--es env/opts,
     // renderer or driver overrides) are tests, not play: not recorded either.
-    private var session: com.joeysretro.joey64.reports.SessionTracker? = null
+    @Volatile private var session: com.joeysretro.joey64.reports.SessionTracker? = null
     /** How this play ends for its report: "quit", or "next" when Joey64 restarts the process for another game or settings. */
     private var sessionEnd = "quit"
     /** The most cheat codes on at once this session (reports: a game that misbehaves with cheats on). */
@@ -3088,6 +3111,71 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private val sessionStats = DoubleArray(16)
 
     private val paceDeadline by lazy { com.joeysretro.joey64.video.PaceDeadline(this) }
+
+    // The first snapshot precedes the risky loads. A handed-over game may only get its MD5 in prepareGame.
+    private fun beginEvidence(md5: String?) {
+        if (session != null || !com.joeysretro.joey64.reports.ReportPrefs.recording(this)) return
+        if (listOf("env", "opts", "renderer", "driver").any { intent?.hasExtra(it) == true }) return
+        val key = com.joeysretro.joey64.reports.ReportJson.md5(md5) ?: return
+        val pid = android.os.Process.myPid()
+        val id = java.util.UUID.randomUUID().toString().replace("-", "")
+        val app = applicationContext
+        val version = com.joeysretro.joey64.launcher.update.AppUpdates.installedVersion(this)
+        val fields = org.json.JSONObject().put("md5", key).put("eventId", id).put("appVersion", version)
+            .put("pid", pid).put("process", packageName).put("logName", LogFiles.session)
+            .put("onceOnly", !com.joeysretro.joey64.reports.ReportPrefs.on(app))
+        val tracker = com.joeysretro.joey64.reports.SessionTracker(
+            File(com.joeysretro.joey64.reports.ReportFiles.open(app), "$pid-$id.json"),
+            com.joeysretro.joey64.reports.ReportFiles.pending(app), fields
+        ) { com.joeysretro.joey64.reports.ReportPrefs.recording(app) }
+        session = tracker
+        tracker.note("appVersion", version.takeIf { it.matches(Regex("[0-9][0-9.]{0,31}")) })
+        tracker.note("appBuild", BuildConfig.GIT_COMMIT.takeIf { it.matches(Regex("[a-f0-9]{7,40}")) })
+        tracker.note("core", try {
+            assets.open("core-version.txt").bufferedReader().useLines { lines ->
+                lines.firstOrNull { it.startsWith("commit: ") }?.split(" ")?.getOrNull(1)?.takeIf { it.matches(Regex("[a-f0-9]{7,64}")) }
+            }
+        } catch (_: java.io.IOException) { null })
+        tracker.foreground()
+        tracker.action("startup")
+        selectedDriver?.let { driverEvidence(driverIdNow, it) }
+    }
+
+    private var selectedDriver: File? = null
+    private fun driverEvidence(id: String, lib: File?) {
+        selectedDriver = lib
+        val tracker = session ?: return
+        tracker.put("driverId", id)
+        tracker.note("driverId", id)
+        // Identify the file actually selected, including a stale copy after a failed asset replacement.
+        tracker.note("driverHash", lib?.let { com.joeysretro.joey64.reports.CrashEvidence.driverHash(it) })
+        tracker.writeOpen()
+    }
+
+    /**
+     * Ends the play's session as "next" with the restart's [kind] and [why] before the process is restarted (onDestroy
+     * skips endSession while trialRestarting). The session tick goes too, so no sample is queued after the end.
+     */
+    private fun plannedRestart(kind: String, why: String) {
+        fpsHandler.removeCallbacks(sessionTick)
+        sessionEnd = "next"
+        session?.planned(kind, why)
+        endSession()
+    }
+
+    private val evidenceFrames = FloatArray(60)
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        session?.pressure(level)
+    }
+
+    private inline fun <T> stateAction(name: String, block: () -> T): T {
+        val tracker = session
+        tracker?.action(name)
+        val result = block()
+        tracker?.action(if (resumed) "render" else "background")
+        return result
+    }
 
     private fun startSession(rom: String, saveName: String) {
         // The device's own speed and fan modes (performance mode and the like), for the log and the report.
@@ -3118,7 +3206,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             put("scale", scale)
             put("settings", settings)
             put("gpu", gpuName.replace("(TM) ", ""))
-            put("driver", statsDriver)
+            put("driver", if (driverIdNow == "user") "User driver" else statsDriver)
             put("driverId", driverIdNow)
             @Suppress("DEPRECATION") val shown = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
             shown?.refreshRate?.takeIf { it > 0 }?.let { put("refreshHz", Math.round(it)) }
@@ -3132,9 +3220,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             }
         }
         // The library's report with no session yet names the GPU and driver from here.
-        getSharedPreferences("device", MODE_PRIVATE).edit().putString("report_gpu", gpuName.replace("(TM) ", "")).putString("report_driver", statsDriver).apply()
-        session = com.joeysretro.joey64.reports.SessionTracker(File(com.joeysretro.joey64.reports.ReportFiles.open(this), "${android.os.Process.myPid()}.json"),
-            com.joeysretro.joey64.reports.ReportFiles.pending(this), base)
+        getSharedPreferences("device", MODE_PRIVATE).edit().putString("report_gpu", gpuName.replace("(TM) ", "")).putString("report_driver", if (driverIdNow == "user") "User driver" else statsDriver).apply()
+        beginEvidence(md5)
+        session?.merge(base)
+        session?.note("driverId", driverIdNow)
+        session?.writeOpen()
         sessionMark()
         fpsHandler.postDelayed(sessionTick, SESSION_TICK_MS)
     }
@@ -3145,15 +3235,31 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     /** Closes the stretch since the last mark, counted if play was counting through it. */
     private fun sessionMark() {
         val s = session ?: return
-        s.tick(sessionCounting, NativeBridge.framesRun(), NativeBridge.framesDrawn(), android.os.SystemClock.elapsedRealtime())
-        s.native(sessionStats, NativeBridge.sessionStats(sessionStats))
+        val now = android.os.SystemClock.elapsedRealtime()
+        val ran = NativeBridge.framesRun()
+        s.tick(sessionCounting, ran, NativeBridge.framesDrawn(), now)
+        val n = NativeBridge.sessionStats(sessionStats)
+        s.native(sessionStats, n)
+        val normal = started && sessionCounting && !slowMotion && !rewindHeld && n > 0
+        s.samplePlay(now, ran, if (n >= 16) sessionStats[14] else sessionStats[0],
+            if (normal) NativeBridge.contentFps() else 0.0,
+            if (normal && n >= 16) sessionStats[15] else 0.0,
+            if (normal) NativeBridge.coreCompiling() else -1L)
     }
 
     private val sessionTick = object : Runnable {
         override fun run() {
             val s = session ?: return
             sessionMark()
-            stateHandler.post { s.writeOpen() }
+            val count = NativeBridge.frameTimes(evidenceFrames)
+            val mean = if (count > 0) evidenceFrames.take(count).average() else -1.0
+            stateHandler.post {
+                val rss = try { File("/proc/self/status").useLines { lines ->
+                    lines.firstOrNull { it.startsWith("VmRSS:") }?.filter { it.isDigit() }?.toLongOrNull()?.div(1024)
+                } } catch (_: java.io.IOException) { null }
+                s.sample(mean, rss ?: -1)
+                s.writeOpen()
+            }
             fpsHandler.postDelayed(this, SESSION_TICK_MS)
         }
     }
@@ -3162,7 +3268,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private val recoveryTick = object : Runnable {
         override fun run() {
             val st = states ?: return
-            if (resumed && !quitting && !menuOpen && !hotkeyPaused) st.saveRecovery()
+            if (resumed && !quitting && !menuOpen && !hotkeyPaused) stateAction("recovery") { st.saveRecovery("periodic") }
             stateHandler.postDelayed(this, recoveryEveryMs)
         }
     }
@@ -3479,7 +3585,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
                 // A save closes the menu as soon as the moment is taken; writing it goes on behind the game
                 // (2026-11-14, : the menu stayed 1-4 s on the Thor).
                 var closed = false
-                val ok = if (save) st.save(slot) { closed = true; runOnUiThread { closeMenu() } } else st.load(slot, undoable = true)
+                val ok = if (save) stateAction("stateSave") { st.save(slot) { closed = true; runOnUiThread { closeMenu() } } } else stateAction("stateLoad") { st.load(slot, undoable = true) }
                 // A state loaded by hand: the game is somewhere real again, so quitting writes the auto slot.
                 if (ok && !save) { startLoadFailed = false; loadedThisPlay = true }
                 if (ok && save) savedThisPlay = true
@@ -3647,14 +3753,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     /** parallel-RDP's Resolution in this play (Settings › Video's at the start, after the Duo's cap); null on GLideN64. */
     private var playUpscale: String? = null
 
-    /** The scale Look Auto goes by now: 1 in a netplay room or for a native preset, else this play's resolution (the Upscale hotkeys included). */
-    private fun playScale(): Int = lookScale
-        ?: (if (parallel) playUpscale?.removeSuffix("x")?.toIntOrNull() else null)
-        ?: videoAtStart.int(com.joeysretro.joey64.video.VideoKey.Resolution)
-
-    private fun lookOptionsChanged(v: com.joeysretro.joey64.video.VideoSettings, from: Int, to: Int): Map<String, String> =
-        if (!parallel) emptyMap() else com.joeysretro.joey64.video.VideoApply.lookChanged(v, from, to)
-
     /** Resolution one step up or down for this play only: parallel-RDP reads it between frames; GLideN64 only at start. */
     private fun stepUpscale(step: Int) {
         val now = playUpscale
@@ -3667,14 +3765,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         if (i > top) { pop("upscale", InGamePopup.Kind.Resolution, getString(R.string.ingame_resolution_label), getString(R.string.ingame_resolution_highest), ""); return }
         if (i < 0) { pop("upscale", InGamePopup.Kind.Resolution, getString(R.string.ingame_resolution_label), getString(R.string.ingame_resolution_lowest), ""); return }
         val next = UPSCALES[i]
-        val wasScale = playScale()
         playUpscale = next
-        // Look Auto's VI filters follow this play's resolution (settings audit 2026-12-10: a 1x start stepped to 4x kept
-        // Original's soft filters; a 4x start stepped to 1x went jagged). Dev N64_HOTKEY_LOOK=0: the old way, upscale only.
-        val look = if (devSharp || devString("env")?.contains("N64_HOTKEY_LOOK=0") == true) emptyMap()
-            else lookOptionsChanged(video, wasScale, playScale())
-        NativeBridge.setOptionsLive(arrayOf(UPSCALE_KEY) + look.keys, arrayOf(next) + look.values)
-        if (look.isNotEmpty()) JLog.i(TAG, "upscale hotkey: Look Auto's filters now $look")
+        NativeBridge.setOptionsLive(arrayOf(UPSCALE_KEY), arrayOf(next))
         applyPicture() // Auto follows the resolution
         statsRenderer = "parallel-RDP $next"
         stats?.renderer = statsRenderer
@@ -3761,7 +3853,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         letGoHeld()
         if (savesOpts.increment) { saveIncrement(st) { }; return }
         val slot = currentSlot()
-        stateHandler.post { val ok = st.save(slot); if (ok) savedThisPlay = true; runOnUiThread { popSaved(slot, ok) } }
+        stateHandler.post { val ok = stateAction("stateSave") { st.save(slot) }; if (ok) savedThisPlay = true; runOnUiThread { popSaved(slot, ok) } }
     }
 
     /**
@@ -3772,7 +3864,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private fun saveIncrement(st: GameStates, taken: () -> Unit) {
         stateHandler.post {
             val slot = st.incrementSlot()
-            val ok = st.save(slot, taken)
+            val ok = stateAction("stateSave") { st.save(slot, taken) }
             if (ok) { savedThisPlay = true; st.trimSlots(savesOpts.incrementKeep, slot) }
             runOnUiThread { if (ok) setCurrentSlot(slot); popSaved(slot, ok, twoLines = true) }
         }
@@ -3786,7 +3878,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         stateHandler.post {
             val savedAt = st.savedAt(slot)
             if (savedAt == null) { runOnUiThread { popEmpty(slot) }; return@post }
-            val ok = st.load(slot, undoable = true)
+            val ok = stateAction("stateLoad") { st.load(slot, undoable = true) }
             if (ok) { startLoadFailed = false; loadedThisPlay = true }
             runOnUiThread { popLoaded(slot, ok, savedAt) }
         }
@@ -5256,7 +5348,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         super.onPause()
         if (!mine) return
         netWifiLockSet(false)
-        sessionMark(); session?.writeOpen()
+        session?.note("lifecycle", "paused")
+        sessionMark()
+        session?.interruptPlay()
+        session?.writeOpen()
         NativeBridge.pause(true)
         abandonAudioFocus()
         // Leaving the game (quit, home, another app): its progress is kept while rc_client still has it.
@@ -5286,10 +5381,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         held?.hide()
         if (mine && started && speed != null) { speedLast = null; speedFlush(false); speed?.ended() }
         if (!mine || isFinishing || quitting || !started) return
-        session?.let { s -> s.background(System.currentTimeMillis()); s.writeOpen() }
+        session?.let { s -> s.background(System.currentTimeMillis()); s.action("background"); s.writeOpen() }
         val st = states ?: return
         if (recoveryEveryMs > 0 && !startLoadFailed && !roomPlay) stateHandler.post {
-            if (st.saveRecovery()) JLog.i(TAG, "recovery state: written on going to the background")
+            if (stateAction("recovery") { st.saveRecovery("background") }) JLog.i(TAG, "recovery state: written on going to the background")
         }
         stateHandler.post { com.joeysretro.joey64.launcher.storage.SrmSync.push(this, st.saveName) }
     }
@@ -5301,7 +5396,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         if (started && speedTry != null && speedDrew) speed?.again()
         // Written now, not at the next tick: an end within 5 s of coming back read the old bgSince and was filed as a
         // background kill with no log excerpt (code review 2026-12-05 of a68a0762).
-        session?.let { s -> s.foreground(); if (started) s.writeOpen() }
+        session?.let { s -> s.foreground(); if (started) s.action("resume"); s.writeOpen() }
         session?.tick(false, NativeBridge.framesRun(), NativeBridge.framesDrawn(), android.os.SystemClock.elapsedRealtime())
         resumed = true
         touch?.setActive(touchActive())
@@ -5361,9 +5456,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             netStats.json()?.let { s.put("netplay", it) }
             if (netNames.isNotEmpty()) s.put("maskNames", org.json.JSONArray(netNames.values.toList()))
             // The mean work a frame (not fast-forward) for the reports' driver ranking (approved drvspeed, screen 4)
-            NativeBridge.workTotals(speedBuf)
+            if (gameLoaded) NativeBridge.workTotals(speedBuf)
             val wf = speedBuf[1] - workBase[1]
-            if (wf > 0) s.put("workMs", Math.round((speedBuf[0] - workBase[0]) / wf * 100) / 100.0)
+            if (gameLoaded && wf > 0) s.put("workMs", Math.round((speedBuf[0] - workBase[0]) / wf * 100) / 100.0)
             // A core stuck in a frame (endStuckProcess follows): its own ending, not a quit.
             if (gameLoaded && NativeBridge.coreStuckMs() > STUCK_MS) sessionEnd = "stuck"
             s.finish(sessionEnd)
@@ -5373,6 +5468,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
 
     override fun onDestroy() {
         io.github.mainui.stateapi.Joey64States.detach(this) // MainUI State API
+        rg353pEligible.set(false)
         paceDeadline.stop()
         micSilencedCb?.let { (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioRecordingCallback(it) }
         micSilencedCb = null
@@ -5566,7 +5662,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         }
     }
 
+    private val rg353pEligible = java.util.concurrent.atomic.AtomicBoolean()
     companion object {
+        private val rg353pRenderer = Rg353pRenderer()
         private const val MIC_POLL_MS = 250L
         private const val REQUEST_MIC = 6401 // the Voice Recognition Unit's microphone (askMicForVoice)
         /** The environment keys Settings set at the last game start (not --es env's), cleared at the next one. */

@@ -235,6 +235,23 @@ class LibraryArrangeTest {
         assertFalse(LibraryArrange.lookNow(LookFor.Asked, null, 100))
     }
 
+    @Test fun tidyGoodNamesOnlyWhenEnabled() {
+        val raw = "Super_Mario_64_(U)_[!]"
+        val game = g(1, raw)
+        assertEquals(raw, LibraryArrange.title(game, NameStyle.Full))
+        assertEquals(raw, LibraryArrange.title(game, NameStyle.Short))
+        assertEquals("Super Mario 64 (USA)", LibraryArrange.title(game, NameStyle.Full, tidy = true))
+        assertEquals("Super Mario 64", LibraryArrange.title(game, NameStyle.Short, tidy = true))
+        assertEquals(raw, game.title)
+    }
+
+    @Test fun tidyRegionsPreserveOtherTagsAndLiteralText() {
+        assertEquals("The Game (Japan) [hack]", LibraryArrange.tidyTitle("Game,_The_(J)_[!]_[hack]"))
+        assertEquals("Demo (Europe)", LibraryArrange.tidyTitle("Demo_(E)"))
+        assertEquals("Demo (U)topia [!]wow", LibraryArrange.tidyTitle("Demo_(U)topia_[!]wow"))
+        assertEquals("___", LibraryArrange.tidyTitle("___"))
+    }
+
     @Test fun tidyNamesPutTheArticleInFront() {
         assertEquals("The Legend of Zelda - Ocarina of Time (USA) (Rev 2)", LibraryArrange.tidyTitle(ootU2.title))
         assertEquals("The Legend of Zelda - Ocarina of Time", LibraryArrange.title(ootU0, NameStyle.Short, tidy = true))
@@ -246,5 +263,15 @@ class LibraryArrangeTest {
         // Only the name before the tags: a tag with a comma stays as it is.
         assertEquals("Wipeout 64 (USA, Europe)", LibraryArrange.tidyTitle("Wipeout 64 (USA, Europe)"))
         assertEquals("A Bug's Life [hack]", LibraryArrange.tidyTitle("Bug's Life, A [hack]"))
+    }
+
+    @Test fun skipOnlyWholeLeadingArticlesForOrdering() {
+        for (prefix in listOf("The ", "A ", "an  ", "  THE ")) {
+            val name = prefix + "Legend"
+            assertEquals("Legend", LibraryArrange.sortName(name))
+            assertEquals(name, LibraryArrange.title(g(1, name), NameStyle.Full))
+        }
+        for (name in listOf("A", "An", "The", "Theatre", "A-Team", "Animal", "Legend, The"))
+            assertEquals(name, LibraryArrange.sortName(name))
     }
 }

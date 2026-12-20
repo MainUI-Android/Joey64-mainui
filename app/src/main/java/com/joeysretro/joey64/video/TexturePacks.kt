@@ -94,6 +94,25 @@ object TexPacks {
     /** A game's own choice of pack: "pack:<id>". "on" is Auto (All games' On), "off" None. */
     const val PICK = "pack:"
 
+    /** The scan already matched this marker without regard to case. Keep the original game spelling. */
+    internal fun keptGame(name: String, metadata: JSONObject?): String? {
+        if (metadata != null && !metadata.isNull("packName")) {
+            metadata.optString("packName").takeIf { it.isNotBlank() }?.let { return it }
+        }
+        val marker = name.lastIndexOf("_HIRESTEXTURES", ignoreCase = true)
+        return if (marker > 0) name.substring(0, marker).takeIf { it.isNotBlank() } else null
+    }
+
+    /** Rebuild only missing index entries from the data folder, preserving provider filenames. */
+    internal fun newKept(hts: List<com.joeysretro.joey64.launcher.storage.SpaceEntry>, have: Set<String>, side: JSONObject?): List<TexPack> =
+        hts.filter { it.name !in have }.mapNotNull { e ->
+            val o = side?.optJSONObject(e.name)
+            val packName = keptGame(e.name, o) ?: return@mapNotNull null
+            TexPack("kept:" + e.name, "", packName, o?.optString("shown")?.ifEmpty { null } ?: packName, e.name, e.size, png = false,
+                copy = true, addedFrom = o?.optString("addedFrom")?.ifEmpty { null } ?: e.name,
+                addedAt = o?.optLong("addedAt")?.takeIf { it > 0 } ?: e.modified, kept = e.name)
+        }
+
     /** One file the scan saw: its path below the pack folder (folder names, then its own), document id, and size. */
     data class Seen(val path: List<String>, val docId: String, val size: Long)
 
@@ -417,8 +436,11 @@ class TexPackStore(private val context: Context) {
 
     /** Card 3's Remove: Joey64's copy goes, with its pictures and notes; the pick's grant once nothing reads through it. */
     fun remove(p: TexPack) {
-        if (indexFile.exists() && index() == null) setAsideIndex()
-        val index = index().orEmpty().filter { it.id != p.id }
+        val current = index() ?: return
+        // A stale details card must not remove a newer copy with the same id.
+        if (current.singleOrNull { it.id == p.id } != p) return
+        if (p.kept != null && !unkeep(p.kept)) return
+        val index = current.filter { it.id != p.id }
         writeIndex(index)
         if (index.none { it.folder == p.folder && !it.converts }) folders().let { l -> if (l.any { it.uri == p.folder }) writeFolders(l.filter { it.uri != p.folder }) }
         forget(p)
@@ -490,7 +512,6 @@ class TexPackStore(private val context: Context) {
 
     private fun forget(p: TexPack) {
         if (p.converts) convDir(p).deleteRecursively()
-        p.kept?.let { unkeep(it) }
         // Its "is ready" / "waits for room" note goes too (Pocket Block 2026-11-16: it stayed after the folder was removed).
         try { context.getSystemService(android.app.NotificationManager::class.java)?.cancel(TexConvertService.resultId(p.id)) }
         catch (e: Exception) { }
@@ -779,12 +800,13 @@ class TexPackStore(private val context: Context) {
     }
 
     /** Remove: the kept file goes from textures/, and its sidecar line. */
-    private fun unkeep(name: String) {
-        try {
-            val space = DataFolders.current(context).space
-            if (!space.delete(listOf(DataKind.Textures.dir, name))) JLog.w(TAG, "texture packs: can't delete textures/$name")
-            if (readSidecar(space)?.has(name) == true) writeSidecar { it.remove(name) }
-        } catch (e: Exception) { JLog.w(TAG, "texture packs: removing textures/$name: $e") }
+    private fun unkeep(name: String): Boolean = try {
+        removeKeptPack(DataFolders.current(context).space, name, sidecarName).also {
+            if (!it) JLog.w(TAG, "texture packs: removal not confirmed for textures/$name")
+        }
+    } catch (e: Exception) {
+        JLog.w(TAG, "texture packs: removing textures/$name: $e")
+        false
     }
 
     /**
@@ -803,13 +825,7 @@ class TexPackStore(private val context: Context) {
         val gone = list.filter { it.kept != null && it.kept !in names }
         val have = list.mapNotNull { it.kept }.toSet()
         val side = if (hts.any { it.name !in have }) readSidecar(space) else null
-        val found = hts.filter { it.name !in have }.map { e ->
-            val o = side?.optJSONObject(e.name)
-            val packName = o?.optString("packName")?.ifEmpty { null } ?: e.name.substringBefore("_HIRESTEXTURES").substringBefore("_hirestextures")
-            TexPack("kept:" + e.name, "", packName, o?.optString("shown")?.ifEmpty { null } ?: packName, e.name, e.size, png = false,
-                copy = true, addedFrom = o?.optString("addedFrom")?.ifEmpty { null } ?: e.name,
-                addedAt = o?.optLong("addedAt")?.takeIf { it > 0 } ?: e.modified, kept = e.name)
-        }
+        val found = TexPacks.newKept(hts, have, side)
         if (found.isEmpty() && gone.isEmpty()) return
         writeIndex(list.filter { it !in gone } + found)
         for (p in gone) JLog.w(TAG, "texture packs: textures/${p.kept} is gone from the data folder, ${p.shown} off the list")

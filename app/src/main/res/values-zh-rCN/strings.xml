@@ -219,6 +219,8 @@
     <string name="appearance_section_theme">主题</string>
     <string name="appearance_section_language">语言</string>
     <string name="appearance_section_during_play">游戏中</string>
+    <string name="appearance_row_colours">配色</string>
+    <string name="appearance_colours_text">浏览以预览主机配色。选择以保存，返回以取消。</string>
     <string name="appearance_row_theme">主题</string>
     <string name="appearance_row_popups">弹窗</string>
     <string name="appearance_row_language">语言</string>
@@ -302,12 +304,12 @@
     <string name="saves_row_increment_keep">保留的即时存档数</string>
     <string name="saves_increment_off_help">关：即时存档快捷键会覆盖当前使用的槽位。开：每次存档写入新槽位，保留更早的存档。</string>
     <string name="saves_increment_on_help">开：每次即时存档写入最新槽位之后的新槽位，超过 10 继续递增。关：即时存档快捷键会覆盖当前使用的槽位。</string>
-    <string name="saves_increment_keep_help">保留多少个已保存的槽位。超出后，新建存档时会删除最旧的。设为 0 则全部保留。</string>
+    <string name="saves_increment_keep_help">保留多少个已保存的槽位。超出后，新建存档时会删除最旧的。设为 0 会保留所有即时存档，可能会用尽存储空间。</string>
     <string name="saves_increment_keep_off">请先开启“自动递增即时存档槽位”后再使用。</string>
     <string name="saves_increment_keep_n_help">%1$d。超过 %1$d 个时，新建存档会删除最旧的即时存档。</string>
     <string name="saves_increment_unlimited">0 · 不限制</string>
     <string name="saves_increment_keep_sub">需开启“自动递增即时存档槽位”。</string>
-    <string name="saves_increment_keep_note_all">设为 0 则全部保留。</string>
+    <string name="saves_increment_keep_note_all">设为 0 会保留所有即时存档，可能会用尽存储空间。</string>
     <string name="saves_increment_keep_note_n">设为 0 则全部保留。超过 %1$d 个时，新建存档会删除最旧的即时存档。</string>
     <string name="hint_by_ten">每次 ±10</string>
     <string name="library_tab_section_show">显示</string>
@@ -792,8 +794,7 @@
     <string name="video_filter_ss">超采样</string>
     <string name="video_filter_lod">原生纹理细节</string>
     <string name="video_filter_tr">原生 2D</string>
-    <string name="video_help_look_native">在原生分辨率下，“自动”会保留 N64 自带的边缘平滑和柔和缩放；若关闭，该分辨率下边缘会出现锯齿。</string>
-    <string name="video_help_look">“自动”在 2x 及以上为“锐利”，在原生分辨率下为“原始”（用边缘平滑掩盖锯齿）。“原始”呈现 N64 原有的柔和画质；“锐利”关闭边缘平滑与柔和缩放；“更锐利”还会同时关闭抖动平滑。</string>
+    <string name="video_help_look">“自动”使用“锐利”。“原始”呈现 N64 原有的柔和画质。“锐利”关闭边缘平滑与柔和缩放。“更锐利”还会关闭抖动平滑。</string>
     <string name="video_help_filter_aa">N64 对 3D 模型边缘的抗锯齿处理。</string>
     <string name="video_help_filter_bil">N64 将画面平滑缩放至电视输出的效果。关闭后画面更锐利。</string>
     <string name="video_help_filter_dith">模糊掉游戏用于表现色彩的抖动网点。关闭后可看到颗粒感。</string>
@@ -2106,11 +2107,11 @@
     <string name="video_choice_pacing_lowest">最低延迟</string>
     <string name="video_choice_pacing_lowest_detail">每帧准备好后立即显示。</string>
     <string name="video_choice_pacing_steady">稳定</string>
+    <string name="video_pacing_low_audio">在高刷新率屏幕上，低音频延迟会使用“稳定”以避免爆音。原来的选择会保留。</string>
     <string name="video_choice_pacing_steady_detail">每帧显示时长一致，延迟较高。</string>
     <string name="video_choice_pacing_timed">稳定且延迟较低</string>
     <string name="video_choice_pacing_timed_detail">保持显示节奏稳定，并按屏幕刷新时序呈现画面。</string>
     <string name="video_choice_pacing_auto_detail">在当前 %2$d Hz 屏幕上使用「%1$s」</string>
-    <string name="video_choice_look_auto_detail">2x 及以上使用锐利，原生分辨率使用原版</string>
     <string name="video_choice_look_original">原版</string>
     <string name="video_choice_look_original_detail">N64 原生的柔和画质</string>
     <string name="video_choice_look_sharp">锐利</string>
@@ -2119,7 +2120,6 @@
     <string name="video_choice_look_sharper_detail">同时关闭抖动平滑，保留原始抖动颗粒感。</string>
     <string name="video_choice_look_custom">自定义</string>
     <string name="video_choice_look_auto_gives">自动 · %1$s</string>
-    <string name="video_choice_look_auto_gives_at">自动 · %2$s 下为%1$s</string>
     <string name="video_choice_bob">Bob</string>
     <string name="video_choice_bob_detail">画面流畅，略有闪烁</string>
     <string name="video_choice_weave">Weave</string>
@@ -3155,6 +3155,8 @@
         <item quantity="other">使用所选文件夹</item>
     </plurals>
     <string name="datafolder_picked">已选文件夹</string>
+    <string name="datafolder_preparing">正在准备数据文件夹</string>
+    <string name="datafolder_loading">正在加载已有数据</string>
     <string name="datafolder_moving">正在移动数据</string>
     <string name="datafolder_failed_title">无法使用此文件夹</string>
     <string name="datafolder_failed_body">Joey64 无法写入此位置。请选择其他文件夹，或暂时使用应用存储。</string>

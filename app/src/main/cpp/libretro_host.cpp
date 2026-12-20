@@ -13,6 +13,7 @@
 #include "rewind.h"
 #include "state_ring.h"
 #include "utf16.h"
+#include "save_writer.h"
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
@@ -25,6 +26,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <cctype>
 #include <unistd.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -333,13 +335,20 @@ bool g_threadEnded = true;              // under g_threadEndMutex
 static int64_t steadyMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+static void (*rg353pLaunch)(unsigned) = nullptr;
+static std::atomic<bool> rg353pPending{false};
+static bool rg353pExact();
 static void runCoreFrame() {
     g_runSince = steadyMs();
     // Dev: N64_HANG_TEST=<frames> spins in the frame after that many, as a stuck core does (the stop time limit's check).
     static const long hangAt = getenv("N64_HANG_TEST") ? atol(getenv("N64_HANG_TEST")) : 0;
     static long frames = 0;
     if (hangAt > 0 && ++frames == hangAt) { LOGE("hang test: the core stops in this frame for good"); for (volatile unsigned x = 0;; x++) {} }
+    // ad57eebf opens parallelRomOpen on the first retro_run coroutine switch.
+    const bool rg353p = rg353pPending.load() && rg353pPending.exchange(false) && rg353pLaunch && rg353pExact();
+    if (rg353p) rg353pLaunch(1);
     core.run();
+    if (rg353p) rg353pLaunch(0);
     g_runSince = 0;
     // Dev (2026-12-06, texture pack check layer 2): N64_PAUSE_AT=<frame> pauses after that many frames from boot, the
     // picture left on screen, so GLideN64 and parallel-RDP can be screenshotted at the same emulated frame (with
@@ -444,6 +453,11 @@ std::atomic<bool> g_liveOptionsChanged{false};
 // the pacing below); a game that holds it never changes. N64_FF_UPSCALE=drop gives the old 1x at once,
 // N64_FF_KEEP_UPSCALE=1 never steps down. The setting in use before is restored after ("" = none was overridden).
 constexpr const char* kUpscaleKey = "mupen64plus-parallel-rdp-upscaling";
+static bool rg353pRead, rg353pInvalid;
+static bool rg353pExact() {
+    const auto it = g_optionOverrides.find(kUpscaleKey);
+    return g_vulkan && !g_netplay && it != g_optionOverrides.end() && it->second == "1x";
+}
 std::string g_upscaleBeforeFf;
 bool g_upscaleFfApplied = false;
 // Below the chosen resolution fast-forward looks like Settings › Video › Look's Sharp (2026-11-14): VI
@@ -651,6 +665,9 @@ std::atomic<uint32_t> g_frameRingCount{0};
 constexpr int kSessBuckets = 100;
 std::atomic<uint32_t> g_sessFrameHist[kSessBuckets];
 std::atomic<uint32_t> g_sessSlowFrames{0};
+// Single frame producer. Only the session reporter consumes the interval peak.
+std::atomic<uint32_t> g_intervalHitchUs{0};
+static std::atomic<int> g_sessionGpuUs{-1};
 std::atomic<int> g_sessUnderruns{0}, g_sessLatWindows{0}, g_sessThermalMax{-1}, g_sessGovernorDrops{0};
 std::atomic<double> g_sessLatSum{0}, g_sessLatMax{0};
 std::atomic<float> g_sessHeadroomMax{-1};
@@ -665,7 +682,8 @@ int g_sessStatWindows = 0;                          // stats windows since the l
 // the one bad play's 22 thousand carried along; its plays from a restart had 0).
 void resetSessionStats() {
     for (auto& b : g_sessFrameHist) b.store(0, std::memory_order_relaxed);
-    g_sessSlowFrames = 0;
+    g_sessSlowFrames = 0; g_intervalHitchUs = 0;
+    g_sessionGpuUs = -1;
     g_sessUnderruns = 0; g_sessLatWindows = 0; g_sessThermalMax = -1; g_sessGovernorDrops = 0;
     g_sessLatSum = 0; g_sessLatMax = 0; g_sessHeadroomMax = -1;
     g_firstFrameMs = -1;
@@ -698,6 +716,9 @@ void noteFrameTime(double ms) {
     if (ms > 33.0) {
         if (g_statSlowFrames < kSlowList)
             g_slowList[g_statSlowFrames] = {std::chrono::duration<float>(std::chrono::steady_clock::now() - g_loadStart).count(), (float)ms};
+        const auto us = static_cast<uint32_t>(std::min(ms, 60000.0) * 1000.0);
+        auto prior = g_intervalHitchUs.load(std::memory_order_relaxed);
+        while (prior < us && !g_intervalHitchUs.compare_exchange_weak(prior, us, std::memory_order_relaxed)) {}
         ++g_statSlowFrames; g_sessSlowFrames.fetch_add(1, std::memory_order_relaxed);
     }
     g_sessFrameHist[std::min(std::max((int)ms, 0), kSessBuckets - 1)].fetch_add(1, std::memory_order_relaxed);
@@ -887,6 +908,10 @@ bool environment(unsigned cmd, void* data) {
         return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE: {
         auto* v = static_cast<retro_variable*>(data);
+        if (v->key && !strcmp(v->key, kUpscaleKey)) {
+            rg353pRead = true;
+            if (!rg353pExact()) rg353pInvalid = true;
+        }
         // Netplay rooms run at 1x on both renderers (2026-11-10, like run-ahead): in lockstep one device that
         // can't hold 60 fps at its upscale slows every player, and the room would read it as late inputs.
         if (g_netplay && v->key && (!strcmp(v->key, kUpscaleKey) || !strcmp(v->key, "mupen64plus-EnableNativeResFactor"))) {
@@ -1218,7 +1243,8 @@ void logStats() {
     if (refill > 0) g_audioRefillWindows = refill - 1;
     // Full speed is 97.5% of the game's own rate (2026-11-11: it was a fixed 58.5 fps, so a PAL game at 50 never
     // counted as keeping up and its underruns never raised the target).
-    g_audio.takeStats(!g_fastForward && !g_bench && refill == 0 && g_statRuns / secs >= 0.975 * g_av.timing.fps, fillMs, targetMs, underruns);
+    g_audio.takeStats(!g_fastForward && !g_bench && refill == 0 && g_statRuns / secs >= 0.975 * g_av.timing.fps, fillMs, targetMs, underruns,
+                     g_av.timing.fps > 0 ? g_statRuns / g_av.timing.fps : -1.0);
     Thermal::update();
     // Reports: underruns and lag from the third window on. The first 10 s are the boot and the audio buffer
     // settling (Super Mario 64 on the Thor 2026-11-08: 89 + 40 underruns and a 486 ms lag max, then none).
@@ -1247,6 +1273,7 @@ void logStats() {
             const uint64_t n = g_rdpGpuNs();
             const uint64_t d = n >= drawNsBefore ? n - drawNsBefore : n;
             drawNsBefore = n;
+            g_sessionGpuUs = d && g_statRuns ? (int)std::min<uint64_t>(d / g_statRuns / 1000, 10000000) : -1;
             if (d > 0) snprintf(drew, sizeof drew, ", GPU drew %.2f ms a frame", d / 1e6 / g_statRuns);
         }
     }
@@ -1456,7 +1483,17 @@ std::string clocksText() {
 // checked every ~2 s, on pause (Android may kill us after onPause) and on exit. ROMs without a
 // name (the dev path) and saves from before names use the ROM's content hash instead.
 std::string g_savePath, g_saveFallbackPath;
-std::vector<uint8_t> g_lastSave;
+// What the .srm on disk holds, as a fingerprint (FNV-1a 64 over the bytes, then the size): loadSave sets it, and the
+// writer publishes it inside its rename window (save_writer.h writeDurable). The crash flush compares the live save RAM
+// against it and reads nothing else the writer keeps (it compared a copy the writer updated by memcpy after the rename:
+// a crash between the two, or during the copy, read a stale or torn copy and could skip the newest save). A false
+// match is 1 in 2^64. Async-signal-safe.
+static std::atomic<uint64_t> g_diskPrint{0};
+static uint64_t savePrint(const uint8_t* p, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    return (h ^ (uint64_t)n) * 1099511628211ull;
+}
 // The size of the save RAM the last write couldn't put on disk, 0 once one is written (MainActivity polls it: Not enough
 // space to save, approved problem screens 2026-11-08). A failed write is tried again at the next check, as before.
 std::atomic<int64_t> g_saveFailedBytes{0};
@@ -1466,7 +1503,36 @@ std::atomic<int64_t> g_saveFailedBytes{0};
 // stays as it was before the room. Player 1 (the device whose save the room plays on) saves as usual.
 static std::atomic<bool> g_npRoomSave{false};
 
+// The 2 s check hands changed save RAM to a writer thread (save_writer.h); pause, exit and the GPU-lost stop write
+// before returning. g_diskPrint says what is on disk (the crash flush compares against it). g_queuedSave (emulation
+// thread) is the last copy handed over or written, what the check compares against. N64_SAVE_ASYNC=0: every write on
+// the emulation thread, as before.
+static std::vector<uint8_t> g_queuedSave;
+static std::atomic<pid_t> g_saveEmuTid{0};   // the thread flushSave runs on (for the log line only)
+static bool writeSaveFile(const std::string& path, const uint8_t* mem, size_t size) {
+    SAVE_TEST_HOOK(0);
+    const uint64_t print = savePrint(mem, size);
+    if (!savewriter::writeDurable(path, path + ".tmp", mem, size, [&] { SAVE_TEST_HOOK(1); g_diskPrint.store(print); })) {
+        LOGE("save: write failed (%s)", path.c_str()); g_saveFailedBytes = (int64_t)size; return false;
+    }
+    g_saveFailedBytes = 0;
+    SAVE_TEST_HOOK(2);
+    return true;
+}
+static savewriter::Writer& saveWriter() {
+    static auto* w = new savewriter::Writer([](const std::string& path, const uint8_t* mem, size_t size) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = writeSaveFile(path, mem, size);
+        if (ok) LOGI("save: file written, %zu bytes in %.1f ms (%s)", size,
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+                     gettid() == g_saveEmuTid ? "emulation thread" : "writer thread");
+        return ok;
+    }); // never deleted: the thread may still be writing when the process ends
+    return *w;
+}
+
 void loadSave() {
+    saveWriter().drain();
     auto* mem = static_cast<uint8_t*>(core.get_memory_data(RETRO_MEMORY_SAVE_RAM));
     size_t size = core.get_memory_size(RETRO_MEMORY_SAVE_RAM);
     if (!mem || !size) { LOGI("save: core exposes no save RAM"); return; }
@@ -1480,31 +1546,41 @@ void loadSave() {
     } else {
         LOGI("save: none yet (%s, %zu bytes)", g_savePath.c_str(), size);
     }
-    g_lastSave.assign(mem, mem + size);
+    g_diskPrint.store(savePrint(mem, size));
+    g_queuedSave.assign(mem, mem + size);
+    saveWriter().takeFailed();
 }
 
-void flushSave() {
+// async: the 2 s check (a copy to the writer thread); otherwise written before returning (pause, exit, GPU lost).
+void flushSave(bool async = false) {
     hitch::Span span(hitch::SAVE);
     auto* mem = static_cast<uint8_t*>(core.get_memory_data(RETRO_MEMORY_SAVE_RAM));
     size_t size = core.get_memory_size(RETRO_MEMORY_SAVE_RAM);
     if (!mem || !size || g_savePath.empty()) return;
-    if (g_lastSave.size() == size && !memcmp(g_lastSave.data(), mem, size)) return;
+    g_saveEmuTid = gettid();
+    // Pause, exit, GPU lost: a write under way ends (written or failed) before deciding what is on disk. Taking the
+    // failure first let a write that failed during the drain leave the old file while this returned as if current.
+    if (!async) saveWriter().drain();
+    if (saveWriter().takeFailed()) g_queuedSave.clear(); // the writer's last write failed: hand it over (or write) again
+    if (g_queuedSave.size() == size && !memcmp(g_queuedSave.data(), mem, size)) return;
     if (g_npRoomSave) {
         static bool said = false;
         if (!said) { said = true; LOGI("save: the room's save (player 1's) is in use: this device's own save is left as it was"); }
         return;
     }
-    std::string tmp = g_savePath + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) { LOGE("save: cannot write %s", tmp.c_str()); g_saveFailedBytes = (int64_t)size; return; }
-    bool ok = fwrite(mem, 1, size, f) == size;
-    ok = (fflush(f) == 0) && ok;
-    ok = (fsync(fileno(f)) == 0) && ok;
-    fclose(f);
-    if (!ok || rename(tmp.c_str(), g_savePath.c_str()) != 0) { LOGE("save: write failed"); remove(tmp.c_str()); g_saveFailedBytes = (int64_t)size; return; }
-    g_saveFailedBytes = 0;
-    g_lastSave.assign(mem, mem + size);
-    LOGI("save: wrote %zu bytes", size);
+    static const bool asyncOn = !(getenv("N64_SAVE_ASYNC") && *getenv("N64_SAVE_ASYNC") == '0');
+    const auto t0 = std::chrono::steady_clock::now();
+    auto heldMs = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+    if (async && asyncOn) {
+        saveWriter().submit(g_savePath, mem, size);
+        g_queuedSave.assign(mem, mem + size);
+        LOGI("save: %zu bytes handed to the writer, emulation thread held %.2f ms", size, heldMs());
+        return;
+    }
+    if (saveWriter().writeNow(g_savePath, mem, size)) {
+        g_queuedSave.assign(mem, mem + size);
+        LOGI("save: wrote %zu bytes, emulation thread held %.2f ms", size, heldMs());
+    }
 }
 
 // ---- crash flush --------------------------------------------------------------
@@ -1516,7 +1592,7 @@ void flushSave() {
 // rename. Written over the .srm like any save (the per-start save backups hold the one before). The handlers go in
 // at loadCore, before the core's: parallel-RDP's smart sync installs its own SIGSEGV handler at its first game and
 // hands faults that aren't its own to the one before it (ours), so its page faults never reach this.
-static char g_crashSrm[1024], g_crashTmp[1032];
+static char g_crashSrm[1024], g_crashTmp[1032], g_crashWriterTmp[1032]; // g_crashWriterTmp: writeSaveFile's temp file
 static uint8_t* g_crashMem = nullptr;
 static size_t g_crashSize = 0;
 static std::atomic<bool> g_crashArmed{false};
@@ -1534,19 +1610,38 @@ static void crashLine(const char* a, long n, const char* b) {
 }
 
 // Writes the save RAM if it changed since the last write. Safe in a signal handler; once per process.
+// The first flush's thread and whether it is done: a second crash on another thread (a SIGABRT while the Java crash's
+// flush writes) waits for it, up to 1.5 s, so the process doesn't end mid-write; one nested on the same thread (a
+// signal inside the flush) returns at once.
+static std::atomic<pid_t> g_crashTid{0};
+static std::atomic<bool> g_crashDone{false};
 static void crashWriteSave(int sig) {
-    if (!g_crashArmed.load(std::memory_order_acquire) || g_crashOnce.test_and_set()) return;
+    if (!g_crashArmed.load(std::memory_order_acquire)) return;
+    if (g_crashOnce.test_and_set()) {
+        if (g_crashTid.load() == gettid()) return;
+        for (int i = 0; i < 1500 && !g_crashDone.load(); ++i) { timespec ts{0, 1000000}; nanosleep(&ts, nullptr); }
+        return;
+    }
+    g_crashTid.store(gettid());
+    struct Done { ~Done() { g_crashDone.store(true); } } done;
     crashLine("crash flush: signal ", sig, sig ? "" : " (an uncaught Java exception)");
     uint8_t* mem = g_crashMem; size_t size = g_crashSize;
     if (!mem || !size || !g_crashSrm[0]) return;
+    // The writer renames nothing after this, so this copy is the last one renamed. Settled: no write was between its
+    // rename and publishing it, so g_diskPrint is what is on disk; else write without comparing.
+    const bool settled = savewriter::crashEnter();
     if (g_npRoomSave.load()) { crashLine("crash flush: the room's save is in use, this device's own is left as it was", -1, ""); return; }
-    if (g_lastSave.size() == size && !memcmp(g_lastSave.data(), mem, size)) { crashLine("crash flush: save RAM unchanged since the last write", -1, ""); return; }
+    if (!settled) crashLine("crash flush: a save write was under way, writing without comparing", -1, "");
+    else if (g_diskPrint.load() == savePrint(mem, size)) { crashLine("crash flush: save RAM unchanged since the last write", -1, ""); return; }
     int fd = open(g_crashTmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd < 0) { crashLine("crash flush: cannot open the save", -1, ""); return; }
     const uint8_t* p = mem; size_t left = size; bool ok = true;
     while (left > 0) { ssize_t w = write(fd, p, left); if (w <= 0) { ok = false; break; } p += w; left -= (size_t)w; }
     ok = fsync(fd) == 0 && ok;
     close(fd);
+    // A window still open may yet rename the writer's older copy (a thread descheduled between the gate and rename(),
+    // past the wait): its source goes first, so that rename fails. Never conclude from the wait that it won't come.
+    if (ok && !settled) unlink(g_crashWriterTmp);
     if (!ok || rename(g_crashTmp, g_crashSrm) != 0) { unlink(g_crashTmp); crashLine("crash flush: save write failed", -1, ""); return; }
     crashLine("crash flush: save RAM written, ", (long)size, " bytes");
 }
@@ -1583,6 +1678,7 @@ static void crashArm() {
     if (!g_crashMem || !g_crashSize || g_savePath.empty() || g_savePath.size() + 5 >= sizeof g_crashSrm) return;
     snprintf(g_crashSrm, sizeof g_crashSrm, "%s", g_savePath.c_str());
     snprintf(g_crashTmp, sizeof g_crashTmp, "%s.crash", g_savePath.c_str());
+    snprintf(g_crashWriterTmp, sizeof g_crashWriterTmp, "%s.tmp", g_savePath.c_str()); // as writeSaveFile names it
     g_crashArmed.store(true, std::memory_order_release);
 }
 
@@ -2960,10 +3056,10 @@ void runLoop() {
                 g_dumpPath.clear();
             }
         }
-        if (++framesSinceSaveCheck >= 120) { framesSinceSaveCheck = 0; flushSave(); }
+        if (++framesSinceSaveCheck >= 120) { framesSinceSaveCheck = 0; flushSave(true); }
         if (crashTestAt > 0 && (long)g_framesRun == crashTestAt) {
             LOGE("N64_CRASH_TEST: crashing at frame %ld", crashTestAt);
-            if (!g_lastSave.empty()) g_lastSave.back() ^= 0xff;
+            g_diskPrint.fetch_xor(1); // the flush then writes, as it does after a change
             volatile int* bad = nullptr;
             *bad = 1;
         }
@@ -3089,6 +3185,27 @@ std::string applyCartFix(std::vector<uint8_t>& rom, std::vector<std::pair<size_t
     return "";
 }
 
+// A beta dumped with a blank game code (the four bytes at 0x3B zero or spaces) gets its release's code in the copy the
+// core is given, from N64_GAME_CODE (the app's RomCodes table, by the header CRCs), so the core and the lists here treat
+// it as that game: its VRU port, its save type by code, its game-list entry (found by CRC, since the copy's MD5 changes)
+// and the renderer and RSP lists below. A header with a code of its own is never changed. The bytes go in [undo] like a
+// cartridge fix's.
+std::string applyGameCode(std::vector<uint8_t>& rom, std::vector<std::pair<size_t, uint8_t>>& undo) {
+    const char* code = getenv("N64_GAME_CODE");
+    if (!code || strlen(code) != 4 || rom.size() < 0x40) return "";
+    for (size_t k = 0; k < 4; ++k) if (!isalnum((unsigned char)code[k])) return "";
+    for (size_t k = 0; k < 4; ++k) {
+        const uint8_t b = rom[z64Index(rom, 0x3B + k)];
+        if (b != 0x00 && b != 0x20) return "";
+    }
+    for (size_t k = 0; k < 4; ++k) {
+        const size_t i = z64Index(rom, 0x3B + k);
+        undo.emplace_back(i, rom[i]);
+        rom[i] = (uint8_t)code[k];
+    }
+    return std::string("game code: the header has none, ") + code + " (its release's)";
+}
+
 // For the session log: what was loaded, so a tester's log names the exact dump (header name, CRCs, size, byte order).
 std::string romSummary(const std::vector<uint8_t>& rom) {
     if (rom.size() < 0x40) return "too small for an N64 ROM";
@@ -3196,6 +3313,7 @@ JNIEXPORT jboolean JNICALL JNI(loadCore)(JNIEnv* env, jobject, jstring path, jst
     core.load_game_special = reinterpret_cast<decltype(core.load_game_special)>(dlsym(core.handle, "retro_load_game_special"));
     g_rdpWaits = reinterpret_cast<unsigned (*)()>(dlsym(core.handle, "joey64_rdp_waits"));
     g_rdpWaitNs = reinterpret_cast<uint64_t (*)()>(dlsym(core.handle, "joey64_rdp_wait_ns"));
+    rg353pLaunch = reinterpret_cast<void (*)(unsigned)>(dlsym(core.handle, "joey64_rg353p_launch"));
     g_rdpGpuNs = reinterpret_cast<uint64_t (*)()>(dlsym(core.handle, "joey64_rdp_gpu_ns"));
     g_rdpSettle = reinterpret_cast<void (*)()>(dlsym(core.handle, "joey64_rdp_settle"));
     g_rdpCompiling = reinterpret_cast<uint64_t (*)()>(dlsym(core.handle, "joey64_rdp_compiling"));
@@ -3254,6 +3372,27 @@ JNIEXPORT void JNICALL JNI(setVulkanDriver)(JNIEnv* env, jobject, jstring dir, j
 
 JNIEXPORT jstring JNICALL JNI(probeVulkan)(JNIEnv* env, jobject, jboolean custom) {
     return toJava(env, VkContext::probe(custom));
+}
+
+// Pipeline warm-up at library import (2026-12-17; PipelineWarmup.kt, run in its own process): the core builds
+// parallel-RDP's known pipelines and the records in [list] into the driver's pipeline cache file in [folder], with
+// no game (core joey64_rdp_warmup). The driver is the one setVulkanDriver set, as for a game. Returns "<rc>|<what>":
+// rc 0 built, 1 the cache was there, negative failed; -100 the core has no warm-up, -101 no driver.
+JNIEXPORT jstring JNICALL JNI(warmPipelines)(JNIEnv* env, jobject, jstring corePath, jstring folder, jstring list,
+                                             jint scale, jint helpers, jboolean force) {
+    auto str = [env](jstring s) { if (!s) return std::string(); const char* c = env->GetStringUTFChars(s, nullptr); std::string r = c; env->ReleaseStringUTFChars(s, c); return r; };
+    const std::string core = str(corePath), dir = str(folder), lst = str(list);
+    void* h = dlopen(core.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!h) { LOGE("warm-up: dlopen %s: %s", core.c_str(), dlerror()); return toJava(env, "-100|no core"); }
+    using Warm = int (*)(PFN_vkGetInstanceProcAddr, const char*, const char*, unsigned, unsigned, int, char*, unsigned);
+    auto warm = reinterpret_cast<Warm>(dlsym(h, "joey64_rdp_warmup"));
+    if (!warm) { LOGE("warm-up: the core has no joey64_rdp_warmup"); return toJava(env, "-100|no warm-up in the core"); }
+    PFN_vkGetInstanceProcAddr gipa = VkContext::instanceProcAddr();
+    if (!gipa) return toJava(env, "-101|no driver");
+    char out[256] = {};
+    int rc = warm(gipa, dir.c_str(), lst.empty() ? nullptr : lst.c_str(), (unsigned)scale, (unsigned)helpers, force ? 1 : 0, out, sizeof out);
+    LOGI("warm-up: %d %s", rc, out);
+    return toJava(env, std::to_string(rc) + "|" + out);
 }
 
 JNIEXPORT jstring JNICALL JNI(glInfo)(JNIEnv* env, jobject) {
@@ -3529,7 +3668,9 @@ JNIEXPORT void JNICALL JNI(setTransferPak)(JNIEnv* env, jobject, jobjectArray ro
     }
 }
 
-JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstring saveName) {
+JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstring saveName, jboolean rg353p) {
+    rg353pPending = false;
+    rg353pRead = rg353pInvalid = false;
     resetSessionStats();
     g_loadStart = std::chrono::steady_clock::now();
     vruGameLoading();   // Hey You, Pikachu!'s speech model, off this thread
@@ -3578,8 +3719,9 @@ JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstr
     // crashes, picture and sound stopped; one player's RG 406H twice, our RG477M 3 of 3 async, sync 0 of 2 at 59.5-60
     // fps, 2026-12-07 rw1/rw2i/sync1-2; Pikachuu Genki de Chuu shares the code). An explicit option override (--es opts) wins.
     static const char* const kSyncRdpGames[] = {"NPF", "NRI", "NRE", "NCU", "NYS", "NSL", "NBC", "NTQ", "NOM", "NKE", "NPG"};
-    std::string id = romGameId(buf);
     std::vector<std::pair<size_t, uint8_t>> cartUndo;
+    if (!disk) { const std::string gc = applyGameCode(buf, cartUndo); if (!gc.empty()) LOGI("%s", gc.c_str()); }
+    std::string id = romGameId(buf);
     if (!disk) { const std::string fix = applyCartFix(buf, cartUndo); if (!fix.empty()) LOGI("%s", fix.c_str()); }
     auto idIn = [&](auto& list) { return std::any_of(std::begin(list), std::end(list), [&](const char* g) { return id.compare(0, 3, g) == 0; }); };
     g_ffKeepSync = idIn(kSyncRdpGames);
@@ -3608,11 +3750,9 @@ JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstr
     // Cruis'n USA's own page-level smart sync rule (kPageSmartGames, 2026-11-13) is gone: the core's precise mode no
     // longer opens a page beside drawn bytes for 0.5 ms before the GPU is done (core main, 2026-11-16 "close
     // it"), which was the race its RSP looped forever in.
-    // RSP: cxd4 for Boss Game Studios' games, which draw nothing with parallel-RSP (black screen, 0 frames presented,
-    // both Adreno and Turnip; 2026-11-14, a Snapdragon 8 Gen 3 tester's reports and Odin 2 Portal p2-gl/boss: Gauntlet
-    // Legends, World Driver Championship and Stunt Racer 64 all play on cxd4 at 60 fps, Mario no Photopie is fine on
-    // parallel). GLideN64 keeps HLE.
-    static const char* const kCxd4RspGames[] = {"NGX", "NWO", "NR3"};
+    // Gauntlet Legends still needs cxd4. The core now handles the two
+    // racing titles in rsp_interrupt_event without a process-wide override.
+    static const char* const kCxd4RspGames[] = {"NGX", "NGD"};
     auto rsp = g_optionOverrides.find("mupen64plus-rsp-plugin");
     // N64_RSP_KEEP_PARALLEL=1 (dev, 2026-12-14): leave parallel-RSP on for these games (it draws them right on Mali, 
     // 2026-12-09), for A/B runs against cxd4.
@@ -3788,6 +3928,7 @@ JNIEXPORT jboolean JNICALL JNI(loadGame)(JNIEnv* env, jobject, jstring rom, jstr
 
     if (!g_vulkan) // release for run thread
         eglMakeCurrent(eglGetCurrentDisplay(), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    rg353pPending = rg353p && rg353pRead && !rg353pInvalid && rg353pExact();
     return JNI_TRUE;
 }
 
@@ -3891,6 +4032,7 @@ JNIEXPORT void JNICALL JNI(pause)(JNIEnv*, jobject, jboolean p) {
 }
 
 JNIEXPORT void JNICALL JNI(setOption)(JNIEnv* env, jobject, jstring key, jstring value) {
+    rg353pPending = false;
     const char* k = env->GetStringUTFChars(key, nullptr);
     const char* v = env->GetStringUTFChars(value, nullptr);
     g_optionOverrides[k] = v;
@@ -3926,6 +4068,7 @@ JNIEXPORT void JNICALL JNI(setHardcoreCodes)(JNIEnv* env, jobject, jobjectArray 
 
 // Core options for a running game (keys[i] = values[i]): taken between frames, a paused game's on resume.
 JNIEXPORT void JNICALL JNI(setOptionsLive)(JNIEnv* env, jobject, jobjectArray keys, jobjectArray values) {
+    rg353pPending = false;
     std::vector<std::pair<std::string, std::string>> next;
     jsize n = std::min(env->GetArrayLength(keys), env->GetArrayLength(values));
     for (jsize i = 0; i < n; ++i) {
@@ -4114,7 +4257,8 @@ JNIEXPORT jint JNICALL JNI(sessionStats)(JNIEnv* env, jobject, jdoubleArray out)
         (double)g_sessUnderruns.load(), lw ? g_sessLatSum.load() / lw : -1, lw ? g_sessLatMax.load() : -1,
         (double)g_sessThermalMax.load(), (double)g_sessHeadroomMax.load(), (double)g_sessGovernorDrops.load(),
         g_rdpSync ? 1.0 : 0.0, (double)g_sessInterpreter.load(),
-        g_firstFrameMs.load(), (double)total, pct(0.95), pct(0.99), (double)g_sessSlowFrames.load(),
+        g_firstFrameMs.load(), (double)total, pct(0.95), pct(0.99), (double)g_sessSlowFrames.load(), g_sessionGpuUs.load() / 1000.0,
+        (double)g_audio.totalUnderruns(), g_intervalHitchUs.exchange(0, std::memory_order_relaxed) / 1000.0,
     };
     jsize n = std::min((jsize)(sizeof v / sizeof v[0]), env->GetArrayLength(out));
     env->SetDoubleArrayRegion(out, 0, n, v);

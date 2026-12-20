@@ -1,5 +1,7 @@
 package com.joeysretro.joey64.launcher
 
+import com.joeysretro.joey64.launcher.theme.ConsoleColour
+import com.joeysretro.joey64.launcher.theme.shellPage
 import com.joeysretro.joey64.launcher.settings.lastSettings
 import com.joeysretro.joey64.LogFiles
 import android.annotation.SuppressLint
@@ -287,6 +289,7 @@ class LauncherActivity : ComponentActivity() {
                     }
                     else if (what == "size") com.joeysretro.joey64.launcher.layout.DevScreen.size = com.joeysretro.joey64.launcher.layout.DevScreen.parse(i.getStringExtra("size"))
                     else if (what == "boxart-reset") model.debugResetArt()
+                    else if (what == "warmup") com.joeysretro.joey64.video.PipelineWarmup.kick(applicationContext)
                     else if (what.startsWith("art-")) model.debugArtLine(what)
                     else if (what == "reports-ask") model.debugAskReports()
                     else if (what == "state-ask" || what == "state-ask-problem") model.debugAskState(what.endsWith("problem"))
@@ -330,7 +333,7 @@ private fun LauncherApp(model: LibraryModel, importModel: ImportModel, fzModel: 
     val settings by store.settings.collectAsState(initial = lastSettings)
     val scope = rememberCoroutineScope()
     val s = settings
-    JoeyTheme(s?.theme ?: com.joeysretro.joey64.launcher.theme.ThemeChoice.Dark) {
+    JoeyTheme(s?.theme ?: com.joeysretro.joey64.launcher.theme.ThemeChoice.Dark, s?.consoleColour ?: ConsoleColour.Joey64) {
     // The launcher's one popup window (2026-11-12, F2): every card popup draws in it.
     val popupHost = remember { com.joeysretro.joey64.launcher.components.PopupHost() }
     CompositionLocalProvider(com.joeysretro.joey64.launcher.components.LocalPopupHost provides popupHost,
@@ -350,7 +353,7 @@ private fun LauncherApp(model: LibraryModel, importModel: ImportModel, fzModel: 
             .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.displayCutout)
             // Under a popup, focus stays on the row the popup came from (Global chip flash, Fold 8 2026-12-07).
             .keepPressedFocus()) {
-        Column(Modifier.fillMaxSize().background(JoeyTheme.colors.page)) {
+        Column(Modifier.fillMaxSize().shellPage()) {
             if (s == null) return@Column
             val folders = s.romFolders.map { it.toUri() }
             if (folders.isNotEmpty()) {
@@ -517,7 +520,9 @@ private fun LauncherApp(model: LibraryModel, importModel: ImportModel, fzModel: 
                                 !s.setupDone && backToRoms && folders.isNotEmpty() -> FirstRunScreen(model, initial = folders) { trees ->
                                     scope.launch {
                                         for (tree in trees) if (tree !in folders) { RomFolders.keep(context, tree, write = false); store.addRomFolder(tree.toString()) }
-                                        for (old in folders) if (old !in trees) { store.removeRomFolder(old.toString()); RomFolders.releaseIfUnused(context, old.toString()) }
+                                        // As Settings › Library's Remove: the read under way stops and the folder's files go, so its games
+                                        // don't stay in the library (audit 0.2.9 low: first-run Back kept a removed folder's games).
+                                        for (old in folders) if (old !in trees) { model.removeFolder(old.toString()); store.removeRomFolder(old.toString()); RomFolders.releaseIfUnused(context, old.toString()) }
                                         backToRoms = false
                                     }
                                 }

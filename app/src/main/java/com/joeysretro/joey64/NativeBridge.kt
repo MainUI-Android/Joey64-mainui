@@ -25,7 +25,7 @@ object NativeBridge {
      * Load a ROM. Must be called after setSurface so the HW context exists. saveName: the ROM's file
      * name without extension, as RetroArch names saves; empty = name the save by the ROM's hash.
      */
-    external fun loadGame(romPath: String, saveName: String): Boolean
+    external fun loadGame(romPath: String, saveName: String, rg353p: Boolean): Boolean
 
     /**
      * Before loadGame: the cartridge to start with a 64DD disk (a romPath ending .ndd/.d64), "" for the disk alone.
@@ -59,6 +59,9 @@ object NativeBridge {
      * A custom driver that fails here is skipped and the system driver used.
      */
     external fun probeVulkan(custom: Boolean): String
+
+    /** Pipeline warm-up (video/PipelineWarmup, in the :warm process): "<rc>|<what>", rc 0 built, 1 already there, < 0 failed. */
+    external fun warmPipelines(corePath: String, folder: String, list: String?, scale: Int, helpers: Int, force: Boolean): String
 
     /** After a loadGame on GL (no Vulkan): "GL_RENDERER|GL_VERSION" as the GL context read them; "" if none was made. */
     external fun glInfo(): String
@@ -239,11 +242,13 @@ object NativeBridge {
     /** Auto's speed check: [0] the work of every frame not fast-forwarded (ms), [1] how many, since the game loaded. */
     external fun workTotals(out: DoubleArray)
     /**
-     * Send reports: the run's numbers since the game loaded into [out] (13 or more); returns how many.
+     * Send reports: the run's numbers since the game loaded into [out] (14 or more); returns how many.
      * 0 audio underruns, 1 poll->display ms mean (-1 none, OpenGL), 2 its max (0-2 from the 11th second on, past the boot), 3 highest thermal status
      * (-1 unknown), 4 highest headroom (-1 unknown), 5 Thermal fallback slowdowns, 6 parallel-RDP sync 1/0,
      * 7 CPU core interpreter 1 / dynarec 0, 8 ms from loading to the first frame (-1 none yet), 9 frames timed,
-     * 10 95th and 11 99th percentile frame time in whole ms (-1 none), 12 frames over 33 ms.
+     * 10 95th and 11 99th percentile frame time in whole ms (-1 none), 12 frames over 33 ms,
+     * 13 average GPU draw ms per frame in the last stats window (-1 unavailable),
+     * 14 raw audio underruns (process total), 15 longest frame over 33 ms since this call last ran (0 if none).
      */
     external fun sessionStats(out: DoubleArray): Int
 

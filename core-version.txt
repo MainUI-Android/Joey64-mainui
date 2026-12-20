@@ -1,7 +1,7 @@
 # The core bundled in app/src/main/jniLibs (written by devtools/bundle-core.sh; the .so itself is not committed)
 repo: JoeysRetroHandhelds/joey64-core
-branch: corepush-1215
-commit: ad57eebf390f01fa7dc7fa1d10d68ed51cd4d180 2026-12-15 15:48:29 -0600 arMLEt: deterministic latching: a graphics task waits until every earlier capture is judged, 
+branch: codex/upstream-state-1219
+commit: 1c20999c5ac794fbe7f601393418fefaf31a3ab0 2026-12-19 20:25:52 -0600 Save states keep the two queued AI DMA addresses (state version 1.10, mupen64plus-core PR 1210); older states keep the best effort
 uncommitted: none
-built: 2026-12-15 15:52
-md5: 4c8764008d55ef3ee11c02e9cdab9fbd
+built: 2026-12-19 20:29
+md5: 7e7f06555ee4ed4746b79f39ac63c978

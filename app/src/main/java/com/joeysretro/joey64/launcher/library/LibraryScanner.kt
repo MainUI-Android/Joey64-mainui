@@ -1,5 +1,6 @@
 package com.joeysretro.joey64.launcher.library
 
+import com.joeysretro.joey64.launcher.storage.RomFolderRules
 import com.joeysretro.joey64.BuildConfig
 import java.io.File
 import kotlinx.coroutines.Job
@@ -59,6 +60,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
         val scanned = HashSet<String>()
         var skipped = 0
         val known = db.knownFiles()
+        val knownGames by lazy { known.asSequence().filter { it.gameId != null }.map { it.uri }.toHashSet() }
         val keepUnder = HashSet<String>()
         val skips = RomFolders.Skips()
         val failedNames = java.util.Collections.synchronizedList(ArrayList<String>())
@@ -78,7 +80,9 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
             // readable folder once came back empty while the picker showed its 6 games (Odin 3 Portal 2026-11-14).
             val hadGames = known.count { it.treeUri == tree.toString() && it.gameId != null }
             for (wait in RELIST_WAITS_MS) {
-                if (files == null || !ScanPlanner.relist(files.size, hadGames)) break
+                if (files == null || hadGames == 0) break
+                val listed = if (files.any { RomFolderRules.countsForListing(it.name) { it.uri.toString() in knownGames } }) 1 else 0
+                if (!ScanPlanner.relist(listed, hadGames)) break
                 JLog.w(TAG, "$tree listed no ROMs but had $hadGames games: reading it again in $wait ms")
                 kotlinx.coroutines.delay(wait)
                 files = list()
@@ -113,7 +117,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
         // For reports (2026-12-07): a scan still reading after 2 minutes keeps a "running" record every minute, and
         // one that fails a "failed" record, so a scan that never ends shows in the reports (Retroid Pocket 2S).
         val reporting = com.joeysretro.joey64.reports.ReportPrefs.on(context)
-        var lastKept = 0L
+        val window = ScanWindow(t1)
         fun scanRecord(outcome: String, error: String? = null) = com.joeysretro.joey64.reports.LibraryRecords.partial(
             treeUris.size, skipped, found.size, db.gameCount(), notRoms.get(), failed.get(),
             com.joeysretro.joey64.reports.LibraryRecords.ScanTime(outcome, read.get(), done.get(), toRead.size,
@@ -121,13 +125,9 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
         fun step(n: Int) {
             onProgress(n, toRead.size)
             if (!reporting) return
-            val at = SystemClock.elapsedRealtime()
-            if (at - t1 < RUNNING_AFTER_MS || at - lastKept < RUNNING_EVERY_MS) return
-            synchronized(this@LibraryScanner) {
-                if (at - lastKept < RUNNING_EVERY_MS) return
-                lastKept = at
+            window.progress(SystemClock.elapsedRealtime()) {
+                com.joeysretro.joey64.reports.LibraryRecords.keep(context, scanRecord("running"))
             }
-            com.joeysretro.joey64.reports.LibraryRecords.keep(context, scanRecord("running"))
         }
         JLog.i(TAG, "reading $threads files at a time, 7z ${NativeSevenZ.permits} at a time natively, ${SevenZGate.permits} through Java (heap ${Runtime.getRuntime().maxMemory() shr 20} MB)")
         val job = coroutineContext[Job]
@@ -157,7 +157,8 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                         return@submit
                     }
                     synchronized(db) { db.saveRead(f, info, ScanPlanner.titleOf(f.name), now) }
-                    if (info == null) notRoms.incrementAndGet() else read.incrementAndGet()
+                    if (info != null) read.incrementAndGet()
+                    else if (!RomFolderRules.sharedExtension(f.name)) notRoms.incrementAndGet()
                     step(done.incrementAndGet())
                 }
             }.forEach { it.get() }
@@ -182,12 +183,14 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                     }
                     ok++
                     synchronized(db) { db.saveRead(f, info, ScanPlanner.titleOf(f.name), now) }
-                    if (info == null) notRoms.incrementAndGet() else read.incrementAndGet()
+                    if (info != null) read.incrementAndGet()
+                    else if (!RomFolderRules.sharedExtension(f.name)) notRoms.incrementAndGet()
                     step(done.incrementAndGet())
                 }
                 JLog.i(TAG, "read again: $ok of ${again.size}")
             }
         } catch (e: Throwable) {
+            window.close()
             if (e !is kotlinx.coroutines.CancellationException && reporting) {
                 val why = com.joeysretro.joey64.reports.LibraryRecords.errorText(e)
                 try { com.joeysretro.joey64.reports.LibraryRecords.keep(context, scanRecord("failed", why)) } catch (k: Exception) { JLog.w(TAG, "reports: $k") }
@@ -367,6 +370,23 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
             }
         }
         return if (seven) sevenZ(f, { n, s -> RomReader.read(n, s) }) { ArchiveReader.read7z(it)?.info } else null
+    }
+
+    // A failed Future.get leaves sibling reads running even after pool.shutdown().
+    // Finish any report already being saved and prevent later steps from replacing a failure.
+    internal class ScanWindow(private val start: Long) {
+        private var lastKept = 0L
+        private var closed = false
+
+        @Synchronized
+        fun progress(at: Long, write: () -> Unit) {
+            if (closed || at - start < RUNNING_AFTER_MS || at - lastKept < RUNNING_EVERY_MS) return
+            lastKept = at
+            write()
+        }
+
+        @Synchronized
+        fun close() { closed = true }
     }
 
     private companion object {
