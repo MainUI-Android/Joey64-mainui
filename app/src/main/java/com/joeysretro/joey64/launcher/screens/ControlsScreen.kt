@@ -270,11 +270,9 @@ private fun ControlsContent(game: String?, gameTitle: String?, inGame: Boolean, 
         val store = ControlsStore(context)
         if (store.hasAll()) PadDevices.fixStickless(store.all())?.let { store.saveAll(it); JLog.i(TAG, "controls: this device has no sticks, moved to the stickless setup") }
         PadDevices.fixToggleFaceOnce(store) { JLog.i(TAG, it) }
+        // ControlsEditor snapshots the store during composition. An effect runs too late for the first visit.
+        store.prepareForEditing(PadDevices.firstSet(com.joeysretro.joey64.launcher.layout.Tv.isTv(context)))
         store
-    }
-    LaunchedEffect(store) {
-        val first = PadDevices.firstSet(com.joeysretro.joey64.launcher.layout.Tv.isTv(context))
-        if (!store.hasAll()) store.saveAll(first) else store.fillButtonsFrom(first)
     }
     var target by remember { mutableStateOf(game) }
     var targetTitle by remember { mutableStateOf(gameTitle) }
@@ -971,18 +969,12 @@ private fun BindingRow(b: N64Button, label: String, setup: PlayerSetup, face: Au
 private fun inputsInfo(words: Words, b: N64Button, setup: PlayerSetup, face: AutoMap.FaceCodes?, cn: Map<PadInput, N64Button>?, xbox: Boolean, title: String, help: String,
                        onSlot: (Int) -> Unit): com.joeysretro.joey64.launcher.components.PanelInfo {
     val ins = setup.inputs(b)
-    val full = ins.size >= PlayerSetup.MAX_INPUTS
-    val head = words.get(R.string.controls_presses_head, buttonName(words, b))
-    val choices = ins.mapIndexed { i, x -> com.joeysretro.joey64.launcher.components.PanelChoice(InputNames.of(words, x, face, cn, xbox), section = if (i == 0) head else null) } +
-        com.joeysretro.joey64.launcher.components.PanelChoice(words.get(R.string.controls_add_button),
-            if (full) words.get(R.string.controls_add_full, PlayerSetup.MAX_INPUTS) else words.get(R.string.controls_add_detail, buttonName(words, b)),
-            enabled = !full, section = if (ins.isEmpty()) head else null)
+    val name = buttonName(words, b)
+    val head = words.get(R.string.controls_presses_head, name)
+    val choices = ins.mapIndexed { i, x -> mappedInputChoice(words, x, face, cn, xbox, section = if (i == 0) head else null) } +
+        addInputChoice(words, name, ins.size)
     return com.joeysretro.joey64.launcher.components.PanelInfo(title, help, choices, enterLabel = words.get(R.string.controls_add_more), landAt = ins.size,
-        insideHints = { i ->
-            if (i in ins.indices) listOfNotNull(Hint("A", words.get(R.string.hint_change)), if (ins.size > 1) Hint("X", words.get(R.string.hint_remove)) else null,
-                Hint("◀", words.get(R.string.hint_back)))
-            else listOf(Hint("A", words.get(R.string.controls_hint_add)), Hint("◀", words.get(R.string.hint_back)))
-        }) { i -> onSlot(if (i in ins.indices) i else ADD) }
+        insideHints = { i -> inputHints(words, ins.size, i, "\u25C0") }) { i -> onSlot(if (i in ins.indices) i else ADD) }
 }
 
 /** Narrow screens: a button's list as a card (approved multimap mockup B1). */
@@ -990,21 +982,21 @@ private fun inputsInfo(words: Words, b: N64Button, setup: PlayerSetup, face: Aut
 private fun InputsPopup(b: N64Button, setup: PlayerSetup, face: AutoMap.FaceCodes?, cn: Map<PadInput, N64Button>?, xbox: Boolean, onDismiss: () -> Unit, onPick: (Int) -> Unit,
                         onRemove: (Int) -> Unit) {
     val ins = setup.inputs(b)
-    val full = ins.size >= PlayerSetup.MAX_INPUTS
     val words = rememberWords()
-    var focused by remember { mutableIntStateOf(-1) }
+    val add = addInputChoice(words, buttonName(words, b), ins.size)
+    var focused by remember { mutableIntStateOf(ADD) }
     JoeyDialog(onDismiss = onDismiss, width = 460.dp,
-        hints = if (focused in ins.indices) listOfNotNull(Hint("A", words.get(R.string.hint_change)), if (ins.size > 1) Hint("X", words.get(R.string.hint_remove)) else null,
-                Hint("B", words.get(R.string.hint_back)))
-            else listOf(Hint("A", words.get(R.string.controls_hint_add)), Hint("B", words.get(R.string.hint_back))),
+        hints = inputHints(words, ins.size, focused, "B"),
         onPadButton = { code -> if (code == KeyEvent.KEYCODE_BUTTON_X && focused in ins.indices && ins.size > 1) onRemove(focused) }) {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             PopupTitle(buttonName(words, b), words.get(R.string.controls_what_presses, buttonName(words, b)))
             ins.forEachIndexed { i, x ->
-                JoeyRow(InputNames.of(words, x, face, cn, xbox), Modifier.initialFocus(full && i == 0), onFocused = { if (it) focused = i }) { onPick(i) }
+                val row = mappedInputChoice(words, x, face, cn, xbox)
+                JoeyRow(row.label, Modifier.initialFocus(!add.enabled && i == 0),
+                    detail = row.detail, detailMaxLines = row.detailMaxLines, onFocused = { if (it) focused = i }) { onPick(i) }
             }
-            JoeyRow(words.get(R.string.controls_add_button), Modifier.initialFocus(!full), enabled = !full,
-                detail = if (full) words.get(R.string.controls_add_full, PlayerSetup.MAX_INPUTS) else words.get(R.string.controls_add_detail, buttonName(words, b)),
+            JoeyRow(add.label, Modifier.initialFocus(add.enabled), enabled = add.enabled,
+                detail = add.detail, detailMaxLines = add.detailMaxLines,
                 onFocused = { if (it) focused = -1 }) { onPick(ADD) }
         }
     }

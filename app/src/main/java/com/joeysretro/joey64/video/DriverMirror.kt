@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import com.joeysretro.joey64.launcher.storage.DirSpace
+import com.joeysretro.joey64.launcher.storage.FileCopy
 
 /**
  * GPU drivers the user added ([UserDrivers]) kept in the data folder too (2026-12-07): a reinstall,
@@ -44,7 +46,7 @@ object DriverMirror {
                 if (File(root, key).isDirectory || !space.exists(listOf(DIR, key, INFO))) continue
                 val info = try { space.openRead(listOf(DIR, key, INFO))?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (e: Exception) { null }
                 if (!forVendor(info, here)) continue
-                if (takeBack(space, root, key)) back++
+                if (takeBack(space, root, key, here)) back++
             }
             if (back > 0) { UserDrivers.load(context); JLog.i(TAG, "drivers: $back taken back from the data folder") }
             var out = 0
@@ -95,34 +97,90 @@ object DriverMirror {
         o.toString()
     } catch (e: Exception) { infoJson }
 
-    private fun put(space: FileSpace, d: File, vendorHere: String?): Boolean = try {
-        val files = d.listFiles { f -> f.isFile }?.sortedBy { it.name == INFO } ?: emptyList()
-        if (files.none { it.name == INFO }) false else {
-            for (f in files) space.openWrite(listOf(DIR, d.name, f.name)).use { out ->
-                if (f.name == INFO) out.write(withVendor(f.readText(), vendorHere).toByteArray(Charsets.UTF_8))
-                else f.inputStream().use { it.copyTo(out) }
-            }
-            true
-        }
-    } catch (e: Exception) { JLog.w(TAG, "driver ${d.name}: not copied to the data folder ($e)"); false }
+    internal fun put(space: FileSpace, d: File, vendorHere: String?): Boolean {
+        try {
+            val base = listOf(DIR, d.name)
+            val marker = base + INFO
+            if (space.exists(marker)) return false
+            val files = d.listFiles { f -> f.isFile && !f.name.startsWith('.') } ?: return false
+            val names = files.map { it.name }.toSet()
+            if (INFO !in names || "meta.json" !in names) return false
+            val original = File(d, INFO).readText()
+            val info = withVendor(original, vendorHere).toByteArray()
+            val lib = org.json.JSONObject(File(d, "meta.json").readText()).getString("libraryName")
+            if (lib !in names || lib == INFO || lib == "meta.json") return false
+            val expected = org.json.JSONObject(original).getString("md5")
+            val payload = File(d, lib)
+            fun intact() = payload.length() > 0 && UserDrivers.md5(payload).equals(expected, ignoreCase = true)
+            if (!intact()) return false
+            val local = DirSpace(d)
+            val entries = space.list(base).filterNot { it.name.startsWith('.') }
+            if (entries.any { it.isDir || it.name !in names || it.name == INFO } ||
+                entries.distinctBy { it.name }.size != entries.size) return false
 
-    private fun takeBack(space: FileSpace, root: File, key: String): Boolean {
+            // Only resume identical files. Keep interrupted writes invisible to readers
+            // and never reclaim another writer's temporary file.
+            fun publish(file: File): Boolean {
+                val path = base + file.name
+                fun matches(target: List<String>) = if (file.name == INFO) {
+                    space.openRead(target)?.use { input ->
+                        info.all { input.read() == (it.toInt() and 255) } && input.read() == -1
+                    } == true
+                } else FileCopy.sameContent(local, listOf(file.name), space, target)
+                if (space.exists(path)) return file.name != INFO && matches(path)
+                val temp = base + ".${file.name}.${java.util.UUID.randomUUID()}"
+                try {
+                    space.openWrite(temp).use { output ->
+                        if (file.name == INFO) output.write(info)
+                        else file.inputStream().use { it.copyTo(output) }
+                    }
+                    if (!matches(temp) || space.exists(path)) return false
+                    return space.rename(temp, file.name) && matches(path)
+                } finally {
+                    if (space.exists(temp)) space.delete(temp)
+                }
+            }
+            for (file in files) if (file.name != INFO && !publish(file)) return false
+            if (File(d, INFO).readText() != original || !intact()) return false
+            return publish(File(d, INFO))
+        } catch (e: Exception) {
+            JLog.w(TAG, "driver ${d.name}: not copied to the data folder ($e)")
+            return false
+        }
+    }
+
+    internal fun takeBack(space: FileSpace, root: File, key: String, here: String): Boolean {
+        if (key.isBlank() || key.startsWith('.') || '/' in key || UserDrivers.unsafe(key)) return false
+        val dst = File(root, key)
+        if (dst.exists()) return false
         val tmp = File(root, ".incoming-back-$key")
         tmp.deleteRecursively()
-        return try {
-            tmp.mkdirs()
-            for (e in space.list(listOf(DIR, key))) {
-                if (e.isDir || e.name.startsWith(".") || '/' in e.name) continue
-                val ins = space.openRead(listOf(DIR, key, e.name)) ?: throw java.io.IOException("can't read ${e.name}")
-                ins.use { i -> File(tmp, e.name).outputStream().use { i.copyTo(it) } }
+        try {
+            if (!tmp.mkdirs()) return false
+            val entries = space.list(listOf(DIR, key)).filterNot { it.isDir || it.name.startsWith(".") }
+            val names = entries.map { it.name }.toSet()
+            if (names.size != entries.size || INFO !in names || "meta.json" !in names) return false
+            for (e in entries) {
+                if (e.name.isBlank() || '/' in e.name || UserDrivers.unsafe(e.name)) return false
+                val ins = space.openRead(listOf(DIR, key, e.name)) ?: return false
+                val size = ins.use { i -> File(tmp, e.name).outputStream().use { i.copyTo(it) } }
+                if (e.size > 0 && size != e.size) return false
             }
-            val dst = File(root, key)
-            if (!tmp.renameTo(dst)) throw java.io.IOException("can't rename")
-            // A folder copy that doesn't read as a driver is left out by [UserDrivers.load], as one added here would be.
-            true
+            // Once this directory exists, later syncs skip it. Validate the staged
+            // files, including a provider that stopped early without an error.
+            val info = File(tmp, INFO).readText()
+            if (!forVendor(info, here)) return false
+            val lib = org.json.JSONObject(File(tmp, "meta.json").readText()).getString("libraryName")
+            if (lib !in names) return false
+            val file = File(tmp, lib)
+            val expected = org.json.JSONObject(info).getString("md5")
+            if (file.length() == 0L || !UserDrivers.md5(file).equals(expected, ignoreCase = true)) return false
+            return !dst.exists() && tmp.renameTo(dst)
         } catch (e: Exception) {
-            tmp.deleteRecursively()
-            JLog.w(TAG, "driver $key: not taken back from the data folder ($e)"); false
+            JLog.w(TAG, "driver $key: not taken back from the data folder ($e)")
+            return false
+        } finally {
+            if (tmp.exists()) tmp.deleteRecursively()
         }
     }
 }

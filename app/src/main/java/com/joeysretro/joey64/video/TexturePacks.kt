@@ -472,6 +472,16 @@ class TexPackStore(private val context: Context,
         catch (e: Exception) { JLog.w(TAG, "texture packs: can't give a grant back: $e") }
     }
 
+    /** Launcher worker, under the texture destination lease. No new permission
+     * is taken. Keep the original index if any entry cannot be decoded. */
+    internal fun queueLegacy() {
+        if (!indexFile.isFile || !foldersFile.isFile) return
+        LegacyHts.queue(indexFile, foldersFile, {
+            context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }
+                .map { it.uri.toString() }.toSet()
+        }, { freeSpace() to dataPlace()?.second }) { file, data -> writeJson(file, data) }
+    }
+
     /** Folders picked before queue 5ad whose .hts packs are still read where they are: card 2 asks once a look ("Add 1 pack from test?"). */
     fun oldFolders(): List<Look> {
         val index = index().orEmpty()
@@ -797,11 +807,6 @@ class TexPackStore(private val context: Context,
 
     private val sidecarName = "joey64-packs.json"
 
-    /** textures/joey64-packs.json: what each kept file is called in the lists, so a new install shows the same names. */
-    private fun readSidecar(space: com.joeysretro.joey64.launcher.storage.FileSpace): JSONObject? = try {
-        space.openRead(listOf(DataKind.Textures.dir, sidecarName))?.use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
-    } catch (e: Exception) { null }
-
     /** Remove: the kept file goes from textures/, and its sidecar line. */
     private fun unkeep(name: String): Boolean = try {
         removeKeptPack(DataFolders.current(context).space, name, sidecarName).also {
@@ -826,9 +831,9 @@ class TexPackStore(private val context: Context,
         val list = index().orEmpty()
         val names = hts.map { it.name }.toSet()
         val gone = list.filter { it.kept != null && it.kept !in names }
-        val have = list.mapNotNull { it.kept }.toSet()
-        val side = if (hts.any { it.name !in have }) readSidecar(space) else null
-        val found = TexPacks.newKept(hts, have, side)
+        val have = list.mapNotNullTo(mutableSetOf()) { it.kept }
+        have += pendingKeptNames(list, hts.filter { it.name !in have }, ::converted)
+        val found = adoptNewKept(space, files, hts, have, sidecarName) ?: return
         if (found.isEmpty() && gone.isEmpty()) return
         writeIndex(list.filter { it !in gone } + found)
         for (p in gone) JLog.w(TAG, "texture packs: textures/${p.kept} is gone from the data folder, ${p.shown} off the list")

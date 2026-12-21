@@ -5,6 +5,7 @@
 #include "display_opts.h"
 #include "hitch_monitor.h"
 #include "pace_lead.h"
+#include "present_margin_stats.h"
 #include <android/log.h>
 #include <algorithm>
 #include <cmath>
@@ -412,6 +413,22 @@ bool VkContext::init(const retro_hw_render_context_negotiation_interface_vulkan*
         std::lock_guard<std::mutex> lk(queueMutex_);
         vkQueueWaitIdle(queue_);
     });
+    {
+        // Granite (the core's device) enables shaderFloat16 whenever VK_KHR_shader_float16_int8 lists it; our own
+        // fallback device doesn't chain it on Vulkan 1.1, so only the core's counts.
+        bool listed = false;
+        uint32_t en = 0;
+        vkEnumerateDeviceExtensionProperties(gpu_, nullptr, &en, nullptr);
+        std::vector<VkExtensionProperties> avail(en);
+        vkEnumerateDeviceExtensionProperties(gpu_, nullptr, &en, avail.data());
+        listed = hasExt(avail, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
+        VkPhysicalDeviceShaderFloat16Int8Features f16{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        if (listed) { f2.pNext = &f16; vkGetPhysicalDeviceFeatures2(gpu_, &f2); }
+        bool half = !ownDevice_ && listed && f16.shaderFloat16;
+        post_.setFloat16(half);
+        LOGI("vulkan: shaderFloat16 %s", half ? "on" : listed && f16.shaderFloat16 ? "supported, not enabled (own device)" : "no");
+    }
     static_assert(kSyncFrames == VkLook::kFrames, "picture pass sets per frame");
     look_.setDevice(device_, memProps, vkGetDeviceProcAddr, [this] {
         std::lock_guard<std::mutex> lk(queueMutex_);
@@ -1691,12 +1708,11 @@ void VkContext::collectTiming() {
         // compositor had the frame) as mean/min/max over every 300 frames, to see whether the driver reports usable values.
         static const bool marginLog = getenv("N64_PRESENT_MARGIN") && *getenv("N64_PRESENT_MARGIN") == '1';
         if (marginLog) {
-            static double mSum = 0, mMin = 1e18, mMax = -1e18; static int mN = 0;
-            double m = (double)past[i].presentMargin / 1e6;
-            mSum += m; mMin = std::min(mMin, m); mMax = std::max(mMax, m);
-            if (++mN == 300) {
-                LOGI("vulkan: presentMargin over 300 frames: mean %.2f ms, min %.2f, max %.2f", mSum / mN, mMin, mMax);
-                mSum = 0; mMin = 1e18; mMax = -1e18; mN = 0;
+            static thread_local PresentMarginStats stats;
+            if (stats.add(past[i].presentMargin)) {
+                LOGI("vulkan: presentMargin over 300 frames: mean %.2f ms, min %.2f, max %.2f, negative (late) %d",
+                     stats.sum / stats.count, stats.low, stats.high, stats.negative);
+                stats = {};
             }
         }
         if (swapMode_ == 2 && past[i].desiredPresentTime) {

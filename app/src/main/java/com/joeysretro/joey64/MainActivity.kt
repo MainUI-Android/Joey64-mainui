@@ -4081,6 +4081,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private fun saveIncrement(st: GameStates, taken: () -> Unit) {
         stateHandler.post {
             val slot = st.incrementSlot()
+            if (slot == null) {
+                runOnUiThread {
+                    pop("state", InGamePopup.Kind.Problem, getString(R.string.ingame_save_state_label),
+                        getString(R.string.ingame_screenshot_not_saved), getString(R.string.ingame_log_details))
+                }
+                return@post
+            }
             val ok = stateAction("stateSave") { st.save(slot, taken) }
             if (ok) { savedThisPlay = true; st.trimSlots(savesOpts.incrementKeep, slot) }
             runOnUiThread { if (ok) setCurrentSlot(slot); popSaved(slot, ok, twoLines = true) }
@@ -5681,8 +5688,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             if (gameLoaded) NativeBridge.workTotals(speedBuf)
             val wf = speedBuf[1] - workBase[1]
             if (gameLoaded && wf > 0) s.put("workMs", Math.round((speedBuf[0] - workBase[0]) / wf * 100) / 100.0)
-            // A core stuck in a frame (endStuckProcess follows): its own ending, not a quit.
-            if (gameLoaded && NativeBridge.coreStuckMs() > STUCK_MS) sessionEnd = "stuck"
+            // A core stuck in a frame (endStuckProcess follows): its own ending, not a quit. A host alone in its room
+            // is waiting for the other players, not stuck (report 3037).
+            if (gameLoaded && NativeBridge.coreStuckMs() > STUCK_MS && !netStats.hostAlone) sessionEnd = "stuck"
             s.finish(sessionEnd)
         }
         session = null

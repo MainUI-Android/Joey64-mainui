@@ -76,6 +76,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                 try { val keep = HashSet<String>(); RomFolders.scan(resolver, tree, keep, listSkips).also { keepUnder += keep } } catch (e: Exception) { JLog.w(TAG, "can't list $tree" + "\n" + Log.getStackTraceString(e)); null }
             } else null
             var files = list()
+            coroutineContext.ensureActive()
             // A folder that had games and now lists none is read again before they count as gone: the listing of a held,
             // readable folder once came back empty while the picker showed its 6 games (Odin 3 Portal 2026-11-14).
             val hadGames = known.count { it.treeUri == tree.toString() && it.gameId != null }
@@ -86,6 +87,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                 JLog.w(TAG, "$tree listed no ROMs but had $hadGames games: reading it again in $wait ms")
                 kotlinx.coroutines.delay(wait)
                 files = list()
+                coroutineContext.ensureActive()
             }
             if (files == null) { skipped++; continue }
             skips.files += listSkips.files
@@ -103,6 +105,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
         val t1 = SystemClock.elapsedRealtime()
 
         val now = System.currentTimeMillis()
+        coroutineContext.ensureActive()
         db.markSeen(plan.unchanged.map { it.uri }, now)
         db.forgetFiles(plan.gone)
 
@@ -119,12 +122,14 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
         // For reports (2026-12-07): a scan still reading after 2 minutes keeps a "running" record every minute, and
         // one that fails a "failed" record, so a scan that never ends shows in the reports (Retroid Pocket 2S).
         val reporting = com.joeysretro.joey64.reports.ReportPrefs.on(context)
-        val window = ScanWindow(t1)
+        val job = coroutineContext[Job]
+        val window = ScanWindow(t1) { job?.isActive != false }
         fun scanRecord(outcome: String, error: String? = null) = com.joeysretro.joey64.reports.LibraryRecords.partial(
             treeUris.size, skipped, found.size, db.gameCount(), notRoms.get(), failed.get(),
             com.joeysretro.joey64.reports.LibraryRecords.ScanTime(outcome, read.get(), done.get(), toRead.size,
                 SystemClock.elapsedRealtime() - t1, sevenZ, error))
         fun step(n: Int) {
+            if (job?.isActive == false) return
             onProgress(n, toRead.size)
             if (!reporting) return
             window.progress(SystemClock.elapsedRealtime()) {
@@ -132,7 +137,6 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
             }
         }
         JLog.i(TAG, "reading $threads files at a time, 7z ${NativeSevenZ.permits} at a time natively, ${SevenZGate.permits} through Java (heap ${Runtime.getRuntime().maxMemory() shr 20} MB)")
-        val job = coroutineContext[Job]
         val pool = Executors.newFixedThreadPool(threads)
         try {
             toRead.mapIndexed { i, f ->
@@ -163,7 +167,13 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                     else if (!RomFolderRules.sharedExtension(f.name)) notRoms.incrementAndGet()
                     step(done.incrementAndGet())
                 }
-            }.forEach { it.get() }
+            }.forEach { worker ->
+                if (!reporting) worker.get()
+                else window.await(worker, { SystemClock.elapsedRealtime() }, { job?.isActive != false }) {
+                    if (com.joeysretro.joey64.reports.ReportPrefs.on(context))
+                        com.joeysretro.joey64.reports.LibraryRecords.keep(context, scanRecord("running"))
+                }
+            }
             // Files whose read failed get one more, one at a time, after a short wait (2026-12-10, reports 1414, 768,
             // 1253, 1773: 3 to 47 plain .z64 files failed and the next scan read them all, so the errors don't last).
             if (again.isNotEmpty()) {
@@ -175,6 +185,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                     val info = try {
                         readFile(f)
                     } catch (e: Exception) {
+                        coroutineContext.ensureActive()
                         JLog.w(TAG, "can't read ${f.name} again" + "\n" + Log.getStackTraceString(e))
                         failed.incrementAndGet()
                         failedNames += if (e is ArchiveReader.ZipUnreadable) "[zip: ${e.reason.take(60)}] ${f.name}"
@@ -183,6 +194,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
                         step(done.incrementAndGet())
                         continue
                     }
+                    coroutineContext.ensureActive()
                     ok++
                     synchronized(db) { db.saveRead(f, info, ScanPlanner.titleOf(f.name), now) }
                     if (info != null) read.incrementAndGet()
@@ -199,6 +211,7 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
             }
             throw e
         } finally {
+            window.close()
             pool.shutdown()
         }
         coroutineContext.ensureActive()
@@ -376,15 +389,36 @@ class LibraryScanner(private val context: Context, private val db: LibraryDb) {
 
     // A failed Future.get leaves sibling reads running even after pool.shutdown().
     // Finish any report already being saved and prevent later steps from replacing a failure.
-    internal class ScanWindow(private val start: Long) {
+    internal class ScanWindow(private val start: Long, private val jobActive: () -> Boolean = { true }) {
+        /** A blocked read cannot call step(). Wake only when a running record could be due.
+         * A timeout observes the worker, never retries or cancels the read. */
+        fun await(worker: java.util.concurrent.Future<*>, now: () -> Long, active: () -> Boolean, write: () -> Unit) {
+            while (!worker.isDone && active()) {
+                val next = synchronized(this) {
+                    if (closed) null else maxOf(start + RUNNING_AFTER_MS, lastKept + RUNNING_EVERY_MS)
+                } ?: break
+                try {
+                    worker.get((next - now()).coerceAtLeast(1L), java.util.concurrent.TimeUnit.MILLISECONDS)
+                    return
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    if (active() && !worker.isDone) progress(now()) {
+                        try { write() }
+                        catch (e: Exception) { JLog.w(TAG, "scan progress unavailable: ${e.javaClass.simpleName}") }
+                    }
+                }
+            }
+            worker.get()
+        }
+
         private var lastKept = 0L
         private var closed = false
 
         @Synchronized
         fun progress(at: Long, write: () -> Unit) {
             if (closed || at - start < RUNNING_AFTER_MS || at - lastKept < RUNNING_EVERY_MS) return
+            // Workers can finish after cancellation while the coordinator is draining the pool.
             lastKept = at
-            write()
+            if (jobActive()) write()
         }
 
         @Synchronized

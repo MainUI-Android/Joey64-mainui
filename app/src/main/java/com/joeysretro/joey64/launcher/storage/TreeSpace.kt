@@ -228,6 +228,10 @@ class TreeSpace(
         false
     }
 
+    override fun invalidateListing(dir: List<String>) {
+        dirId(dir, create = false)?.let { changed(it) }
+    }
+
     override fun list(dir: List<String>): List<SpaceEntry> =
         dirId(dir, create = false)?.let { id -> children(id).map { it.entry } } ?: emptyList()
 
@@ -250,6 +254,15 @@ class TreeSpace(
     private fun android.database.Cursor.incomplete() =
         extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
             extras.getCharSequence(DocumentsContract.EXTRA_ERROR) != null
+
+    /** Fresh root and child reads for choosing a new numbered save. Only a confirmed absent folder is empty. */
+    internal fun freshNames(folder: String): List<String>? {
+        val root = query(rootDocId, recovering = true) ?: return null
+        val matches = root.filter { it.entry.name.equals(folder, ignoreCase = true) }
+        if (matches.isEmpty()) return emptyList()
+        val dir = matches.singleOrNull()?.takeIf { it.entry.isDir && it.entry.name == folder } ?: return null
+        return query(dir.docId, recovering = true)?.map { it.entry.name }
+    }
 
     // Listing slots must not issue a rename based only on a cached or partial directory.
     // Android external storage supports a second, independent lookup by path. Leave other

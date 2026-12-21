@@ -12,6 +12,210 @@ import kotlin.random.Random
 
 /** The picked data folder's copies of a game's saves: save RAM and a 64DD disk save (2026-11-07). */
 class SrmSyncTest {
+    private fun diskAtPublish(fault: String, unknown: Boolean) {
+        val work = tmp.newFolder()
+        val folder = DirSpace(tmp.newFolder())
+        val local = File(work, name).apply { writeBytes(disk) }
+        val remote = File(folder.root, "saves/$name")
+        val st = MapStamps()
+        assertTrue(SrmSync.pushFile(folder, work, name, st))
+        val before = st.m.toMap()
+        val texts = st.texts.toMap()
+        val mine = disk.copyOf().apply { this[0] = 71 }
+        local.writeBytes(mine)
+        assertTrue(local.setLastModified(st.get(name) + 5000))
+        val competing = if (fault == "prefix" || fault == "onClose") disk + 44.toByte()
+            else disk.copyOf().apply { this[lastIndex] = 33 }
+        var published = false
+        var seen = 0
+        var closed = 0
+        val target = SrmSync.savePath(name)
+        val view = object : FileSpace by folder {
+            private var cached: SpaceEntry? = null
+            override fun invalidateListing(dir: List<String>) {
+                assertEquals(target.dropLast(1), dir)
+                cached = null
+            }
+            override fun entry(path: List<String>): SpaceEntry? {
+                if (path == target && fault == "onClose") {
+                    return cached ?: folder.entry(path)?.also { cached = it }
+                }
+                return folder.entry(path)?.let { if (path == target && unknown) it.copy(size = 0L) else it }
+            }
+            override fun openFd(path: List<String>, mode: String): android.os.ParcelFileDescriptor? {
+                assertEquals("r", mode)
+                return null
+            }
+            override fun rename(path: List<String>, newName: String): Boolean {
+                if (path == target || newName == name) published = true
+                return folder.rename(path, newName)
+            }
+            override fun openRead(path: List<String>): java.io.InputStream? {
+                if (path != target || ++seen != 2) return folder.openRead(path)
+                assertTrue(File(remote.path + FileCopy.PART_SUFFIX).isFile)
+                val at = remote.lastModified()
+                if (fault != "onClose") remote.writeBytes(competing)
+                assertTrue(remote.setLastModified(at))
+                if (fault == "null") return null
+                return object : java.io.FilterInputStream(remote.inputStream()) {
+                    var left = if (fault == "prefix" || fault == "onClose") disk.size else 65536
+                    override fun read(b: ByteArray) = read(b, 0, b.size)
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (left == 0) {
+                            if (fault == "throw") throw java.io.IOException("provider failed")
+                            return -1
+                        }
+                        return super.read(b, off, minOf(left, len)).also { left -= it }
+                    }
+                    override fun close() {
+                        closed++
+                        super.close()
+                        if (fault == "onClose") remote.writeBytes(competing)
+                    }
+                }
+            }
+        }
+        assertFalse(SrmSync.pushFile(view, work, name, st))
+        assertEquals(2, seen)
+        assertEquals(if (fault == "null") 0 else 1, closed)
+        assertFalse(published)
+        assertEquals(before, st.m)
+        assertEquals(texts, st.texts)
+        assertArrayEquals(mine, local.readBytes())
+        assertArrayEquals(competing, remote.readBytes())
+        assertEquals(listOf(name), remote.parentFile!!.list()!!.toList())
+        SrmSync.pullFile(folder, work, name, st)
+        assertArrayEquals(competing, local.readBytes())
+        assertArrayEquals(competing, remote.readBytes())
+        val zip = File(folder.root, "backups").listFiles { x -> x.name.endsWith(".disk_save.zip") }!!.single()
+        java.util.zip.ZipFile(zip).use { z ->
+            z.getInputStream(z.getEntry(name)).use { assertArrayEquals(mine, it.readBytes()) }
+        }
+    }
+
+    @Test fun knownDiskShortAtPublish() = diskAtPublish("short", false)
+    @Test fun unknownDiskShortAtPublish() = diskAtPublish("short", true)
+    @Test fun unknownDiskThrowsAtPublish() = diskAtPublish("throw", true)
+    @Test fun unknownDiskRefusedAtPublish() = diskAtPublish("null", true)
+    @Test fun unknownDiskPrefixAtPublish() = diskAtPublish("prefix", true)
+    @Test fun diskGrowsWhenComparisonCloses() = diskAtPublish("onClose", false)
+    @Test fun knownDiskGrowsBetweenStatAndOpen() = diskAtPublish("prefix", false)
+
+    @Test fun opaqueOversizedDiskIsNeverPublished() {
+        val space = DirSpace(tmp.newFolder())
+        val work = tmp.newFolder()
+        val st = MapStamps()
+        val max = 80L shl 20
+        var count = 0L
+        var closed = false
+        val provider = object : FileSpace by space {
+            override fun entry(path: List<String>) = null
+            override fun openRead(path: List<String>) = object : java.io.InputStream() {
+                override fun read(): Int = error("bulk read expected")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (count >= max + 65536) return -1
+                    count += len
+                    return len
+                }
+                override fun close() { closed = true }
+            }
+        }
+        SrmSync.pullFile(provider, work, name, st)
+        assertTrue(closed)
+        assertEquals(max + 1, count)
+        assertTrue(work.list()!!.isEmpty())
+        assertEquals(-1L, st.get(name))
+    }
+
+    @Test fun diskEditWithSameLocalTimestampIsPublished() {
+        val space = DirSpace(tmp.newFolder())
+        val work = tmp.newFolder()
+        val st = MapStamps()
+        val local = File(work, name).apply { writeBytes(disk) }
+        assertTrue(SrmSync.pushFile(space, work, name, st))
+        val at = local.lastModified()
+        val changed = disk.copyOf().apply { this[lastIndex] = (last() + 1).toByte() }
+        local.writeBytes(changed)
+        assertTrue(local.setLastModified(at))
+        assertTrue(SrmSync.pushFile(space, work, name, st))
+        assertArrayEquals(changed, File(space.root, "saves/$name").readBytes())
+    }
+
+    @Test fun diskEditWithSameFolderTimestampIsPulled() {
+        val space = DirSpace(tmp.newFolder())
+        val work = tmp.newFolder()
+        val st = MapStamps()
+        val local = File(work, name).apply { writeBytes(disk) }
+        assertTrue(SrmSync.pushFile(space, work, name, st))
+        val remote = File(space.root, "saves/$name")
+        val at = remote.lastModified()
+        val changed = disk.copyOf().apply { this[lastIndex] = (last() + 1).toByte() }
+        remote.writeBytes(changed)
+        assertTrue(remote.setLastModified(at))
+        SrmSync.pullFile(space, work, name, st)
+        assertArrayEquals(changed, local.readBytes())
+    }
+
+    @Test fun shortPositiveReadsAreStillComplete() {
+        val work = tmp.newFolder()
+        val folder = DirSpace(tmp.newFolder())
+        val bytes = Random(19).nextBytes(65539)
+        val local = File(work, "Sample.srm")
+        val remote = File(folder.root, "saves/Sample.srm")
+        remote.parentFile!!.mkdirs()
+        remote.writeBytes(bytes)
+        val fragmented = object : FileSpace by folder {
+            override fun openRead(path: List<String>) = object : java.io.ByteArrayInputStream(bytes) {
+                override fun read(b: ByteArray, off: Int, len: Int) = super.read(b, off, minOf(len, 37))
+            }
+        }
+        SrmSync.pullFile(fragmented, work, local.name, MapStamps())
+        assertArrayEquals(bytes, local.readBytes())
+        assertTrue(SrmSync.pushFile(fragmented, work, local.name, MapStamps()))
+    }
+
+    private fun stalledProvider(compare: Boolean) {
+        val work = tmp.newFolder()
+        val folder = DirSpace(tmp.newFolder())
+        val local = File(work, "Sample.srm")
+        val remote = File(folder.root, "saves/Sample.srm")
+        remote.parentFile!!.mkdirs()
+        remote.writeText("newer")
+        val st = MapStamps()
+        if (compare) local.writeText("newer") else {
+            local.writeText("older")
+            st.put("Sample", local.lastModified())
+        }
+        val before = st.m.toMap()
+        var calls = 0
+        var closed = false
+        val stalled = object : FileSpace by folder {
+            override fun openRead(path: List<String>) = object : java.io.ByteArrayInputStream(remote.readBytes()) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (++calls == 1) return super.read(b, off, 2)
+                    if (calls > 5) throw java.io.IOException("test loop cutoff")
+                    return 0
+                }
+                override fun close() { closed = true; super.close() }
+            }
+        }
+        if (compare) assertFalse(SrmSync.pushFile(stalled, work, local.name, st))
+        else SrmSync.pullFile(stalled, work, local.name, st)
+        assertEquals(2, calls)
+        assertTrue(closed)
+        assertEquals(before, st.m)
+        assertEquals(if (compare) "newer" else "older", local.readText())
+        assertEquals("newer", remote.readText())
+        assertEquals(listOf(local.name), work.list()!!.toList())
+        if (compare) assertTrue(SrmSync.pushFile(folder, work, local.name, st))
+        else SrmSync.pullFile(folder, work, local.name, st)
+        assertEquals("newer", local.readText())
+        assertEquals(local.lastModified(), st.get("Sample"))
+    }
+
+    @Test fun stalledComparisonStopsAndRetries() = stalledProvider(true)
+    @Test fun stalledPullStopsAndRetries() = stalledProvider(false)
+
     @Test fun localRewriteDuringPublicationIsStillPendingAtSameTimeAndSize() {
         val work = tmp.newFolder()
         val local = File(work, "Sample.srm").apply { writeText("first") }
@@ -473,7 +677,33 @@ class SrmSyncTest {
         assertArrayEquals(byteArrayOf(1, 1, 7), File(space.root, "backups").listFiles { x -> x.name.endsWith(".srm") }!!.single().readBytes())
     }
 
-    @Test fun changedLargeDiskWithoutHashPreservesBothCopies() {
+    @Test fun sameTimestampDiskConflictPreservesBothCopies() = diskConflict(false)
+    @Test fun oldDiskStampWithoutDigestPreservesBothCopies() = diskConflict(true)
+
+    private fun diskConflict(legacy: Boolean) {
+        val space = DirSpace(tmp.newFolder("picked"))
+        val work = tmp.newFolder("work")
+        val st = MapStamps()
+        val local = File(work, name).apply { writeBytes(disk) }
+        SrmSync.pushFile(space, work, name, st)
+        if (legacy) st.putText("$name|sha", null)
+        val remote = File(space.root, "saves/$name")
+        val newer = disk.copyOf().apply { this[0] = 42 }
+        val played = disk.copyOf().apply { this[0] = 17 }
+        val oldTime = remote.lastModified()
+        remote.writeBytes(newer)
+        assertTrue(remote.setLastModified(oldTime))
+        local.writeBytes(played)
+        assertTrue(local.setLastModified(oldTime + 9000))
+        SrmSync.pushFile(space, work, name, st)
+        assertArrayEquals(newer, remote.readBytes())
+        val zip = File(space.root, "backups").listFiles { x -> x.name.endsWith(".disk_save.zip") }!!.single()
+        java.util.zip.ZipFile(zip).use { z ->
+            z.getInputStream(z.getEntry(name)).use { assertArrayEquals(played, it.readBytes()) }
+        }
+    }
+
+    @Test fun changedLargeDiskPreservesBothCopies() {
         val space = DirSpace(tmp.newFolder("picked"))
         val work = tmp.newFolder("work")
         val st = MapStamps()
