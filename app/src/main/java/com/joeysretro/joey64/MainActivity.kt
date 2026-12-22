@@ -1,5 +1,6 @@
 package com.joeysretro.joey64
 
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import com.joeysretro.joey64.launcher.storage.openChannel
@@ -770,14 +771,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             video[com.joeysretro.joey64.video.VideoKey.Renderer] != "gliden64" && video[com.joeysretro.joey64.video.VideoKey.Renderer] != "parallel"
         trialGpuName = system?.name ?: "none"
         trialTested = GpuRules.tested(systemFamily)
-        val trialPick = if (autoOnly) GpuTrial(trialStore(), install, trialGpuName, chain.value.size, earlyMd5()).also { trial = it }.apply {
+        fun trialNow() = GpuTrial(trialStore(), install, trialGpuName, chain.value.size, earlyMd5()).apply {
             // After an update, start on the driver Auto ran before (review 2026-11-15)
             // (not when that was only Auto's first pick then: a new best first replaces it, GpuRules.carryOver; never on
             // a GPU we test, where our pick is the one to run)
             if (!GpuRules.tested(systemFamily)) GpuRules.carryOver(GpuRules.Driver.byId(devicePrefs.getString("driver", null)), devicePrefs.getString("driver_first", null), systemFamily)
                 ?.let { d -> carry(chain.value.indexOf(d)) }
-        }.also { it.pid = { android.os.Process.myPid() } }.decide(lastMemoryKillAt, lastMemoryKillPid) else null
-        val level = trialPick?.level ?: 0
+        }.also { it.pid = { android.os.Process.myPid() } }
+        val trialPick = if (autoOnly) trialNow().also { trial = it }.decide(lastMemoryKillAt, lastMemoryKillPid) else null
+        // Only the renderer was picked (Driver on Auto): the driver is still Auto's, so it is the one the trial settled on,
+        // not the chain's first, which may have failed here. The start isn't judged: the renderer is the user's.
+        val driverAuto = dev == null && devString("driver") == null && videoDriver == null && devString("renderer") == null
+        val glPicked = driverAuto && video[com.joeysretro.joey64.video.VideoKey.Renderer] == "gliden64"
+        val rendererLevel = if (driverAuto && !autoOnly && !glPicked) trialNow().decide(lastMemoryKillAt, lastMemoryKillPid).level else null
+        val level = trialPick?.level ?: GpuRules.pickedRendererLevel(rendererLevel, chain.value.size)
         trialChain = chain.value
         trialInfo = trialPick
         // Auto looks for a faster driver once the trial has a good one (approved drvspeed mockup 2026-11-15): a try of
@@ -811,7 +818,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         gameDrv?.let { JLog.i(TAG, "GPU: game rule: ${it.value.shown} (${it.rule}); the trial leaves this start out") }
         if (gameDrv != null) { trial = null; trialInfo = null }
         val trialOn = trialPick != null && gameDrv == null
-        val stepDriver: GpuRules.Driver = autoInstead ?: GpuRules.Driver.byId(devString("driver") ?: videoDriver)
+        // GLideN64 picked: it draws with GLES, so no Vulkan driver is loaded for it.
+        val stepDriver: GpuRules.Driver = if (glPicked) GpuRules.Driver.SYSTEM else autoInstead ?: GpuRules.Driver.byId(devString("driver") ?: videoDriver)
             ?: gameDrv?.value ?: chain.value.getOrNull(runLevel) ?: GpuRules.Driver.SYSTEM
         // Settings' added driver, unless it failed here before (then Auto's pick runs, as for a bundled one).
         val userDriver = userPick?.takeIf { dev == null && devString("driver") == null && autoInstead == null }
@@ -928,7 +936,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             "default renderer ${if (parallel) "parallel" else "gliden64"}")
         // Which rule picked what (README item 38 e: a tester's log says it).
         JLog.i(TAG, "GPU rules: family $systemFamily; Auto drivers: ${chain.rule}; Auto renderer: ${rendererPick.rule}; " +
-            "trial: ${trialPick?.what ?: "off (driver or renderer not left on Auto)"}${if (trialGl) ", so GLideN64" else ""}" +
+            "trial: ${trialPick?.what ?: rendererLevel?.let { "off (renderer picked), Auto's driver at level $level" } ?: "off (driver or renderer not left on Auto)"}${if (trialGl) ", so GLideN64" else ""}" +
             (gamePick?.let { "; this game: ${it.rule}" } ?: ""))
         // The same for reports (2026-11-09): which rules picked the driver and renderer, the trial's level, and
         // whether Auto picked at all (Settings did when autoOnly is false; the rules then say what Auto would pick).
@@ -942,8 +950,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         // the renderer by GPU, and the driver that ran when nothing but Auto chose it (a dev driver in
         // files/drivers counts: it is what Auto uses then).
         val prefs = getSharedPreferences("device", MODE_PRIVATE).edit()
-        prefs.putString("auto_renderer", if (parallelForGpu) "parallel" else "gliden64")
-        if (devString("driver") == null && videoDriver == null) prefs.putString("driver", when {
+        // (GLideN64 picked loads no driver, so it says nothing about either; nor does a start past the chain's end.)
+        // A picked renderer on the trial's stock driver reads as GLideN64 here, though Auto runs parallel-RDP there: kept as Auto left it.
+        if (!glPicked && (rendererLevel == null || parallelForGpu)) prefs.putString("auto_renderer", if (parallelForGpu) "parallel" else "gliden64")
+        if (devString("driver") == null && videoDriver == null && !glPicked && (rendererLevel == null || rendererLevel == level)) prefs.putString("driver", when {
             custom == null -> "system"
             dev != null -> "custom"
             speedTry != null -> chain.value.getOrNull(level)?.id ?: stepDriver.id
@@ -1502,6 +1512,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
 
     /** The widescreen and 60 fps codes this game started with (Settings › Video), from [prepareGame]. */
     private var extrasOn = com.joeysretro.joey64.video.ExtrasOn.NONE
+    /** The code lines the user left on in Cheats at this start. */
+    private var cheatsAtStart: List<String> = emptyList()
     /** This play's [com.joeysretro.joey64.video.GameCrop] key: the header game code ("CZLE"), or "md5:..." for a listed game with none; null before or for a disk alone. */
     private var gameCode: String? = null
 
@@ -1509,17 +1521,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
      * On [gameIo]: [rom]'s widescreen and 60 fps versions from its kept cheat lists (the scan downloads them; nothing is
      * fetched here), and the ones Video's rows pick. None while Hardcore is on.
      */
-    private fun gameExtras(rom: String): com.joeysretro.joey64.video.ExtrasOn =
-        com.joeysretro.joey64.video.ExtrasOn.withOwnMode(gameExtrasFromLists(rom), romGameCode(rom), videoAtStart,
+    /** Automatic widescreen's development switch: debug builds with files/dev_autowide (never in release until approved). */
+    private fun autoWideEnabled(): Boolean = BuildConfig.DEBUG && File(filesDir, "dev_autowide").exists()
+
+    private fun gameExtras(rom: String, cheats: List<String>): com.joeysretro.joey64.video.ExtrasOn =
+        com.joeysretro.joey64.video.ExtrasOn.withOwnMode(gameExtrasFromLists(rom, cheats), romGameCode(rom), videoAtStart,
             com.joeysretro.joey64.achievements.RaHardcore.on())
 
-    private fun gameExtrasFromLists(rom: String): com.joeysretro.joey64.video.ExtrasOn {
+    private fun gameExtrasFromLists(rom: String, cheats: List<String>): com.joeysretro.joey64.video.ExtrasOn {
         val keys = headerKeys(rom)
         if (keys.isEmpty()) return com.joeysretro.joey64.video.ExtrasOn.NONE
         // A netplay room (settings audit 2026-12-10, N1/P1): no widescreen or 60 fps codes for any player.
         if (roomPlay && !roomCheatsOld) return com.joeysretro.joey64.video.ExtrasOn.NONE.copy(log = "off in a netplay room")
         val v = videoAtStart
-        if (v[com.joeysretro.joey64.video.VideoKey.Widescreen] == "off" && v[com.joeysretro.joey64.video.VideoKey.Fps] == "off")
+        // With cheats on the lists are read whatever the rows say: one of them may be a widescreen code (its picture's shape, Hardcore).
+        if (cheats.isEmpty() && v[com.joeysretro.joey64.video.VideoKey.Widescreen] == "off" && v[com.joeysretro.joey64.video.VideoKey.Fps] == "off")
             return com.joeysretro.joey64.video.ExtrasOn.NONE
         val lists = kotlinx.coroutines.runBlocking { com.joeysretro.joey64.cheats.CheatLists(this@MainActivity).sourcesForGame(keys, download = false) }
             ?: return com.joeysretro.joey64.video.ExtrasOn.NONE.copy(log = "lists not downloaded")
@@ -2381,8 +2397,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private fun applyCheats(rom: String, saveName: String, userLines: List<String>) {
         cheatKeys = headerKeys(rom) // "": a 64DD disk with no cartridge, no header
         if (saveName.isEmpty()) return
-        // The codes Hardcore keeps: the widescreen code (2026-11-16, option A), also for Hardcore turned on mid-game.
-        NativeBridge.setHardcoreCodes(listOfNotNull(extrasOn.widescreenLine).toTypedArray())
+        // The codes Hardcore keeps: widescreen codes (2026-11-16, option A), also for Hardcore turned on mid-game. Since
+        // 2026-12-20 a widescreen code is one the user turned on in Cheats (Video's Widescreen row picks none).
+        val wideUser = userLines.filter { com.joeysretro.joey64.video.AutoWide.userHasWideCode(listOf(it), extrasOn.wideCodes) }
+        NativeBridge.setHardcoreCodes(wideUser.toTypedArray())
         // A netplay room (settings audit 2026-12-10, N1/P1): every player's cheats and codes are off for the play, host and
         // guests alike, so everyone plays the same game; the host gives the core none either (applyCheats). One pop-up.
         if (roomPlay && !roomCheatsOld) {
@@ -2395,10 +2413,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         // Hardcore: no cheats (RetroAchievements' rules; the host also refuses them), 60 fps off; one pop-up says so
         // (approved part B mockup 2026-11-16, screen 7).
         if (com.joeysretro.joey64.achievements.RaHardcore.on()) {
-            extrasOn.widescreenLine?.let { NativeBridge.addCheat(it) }
-            if (userLines.isNotEmpty()) {
-                JLog.i(TAG, "cheats: ${userLines.size} left on, not used in Hardcore")
-                val n = userLines.size
+            wideUser.forEach { NativeBridge.addCheat(it) }
+            val dropped = userLines - wideUser.toSet()
+            if (dropped.isNotEmpty()) {
+                JLog.i(TAG, "cheats: ${dropped.size} left on, not used in Hardcore (${wideUser.size} widescreen kept)")
+                val n = dropped.size
                 hardcoreStartPops += InGamePopup("hccheats", InGamePopup.Kind.Hardcore, getString(R.string.ingame_hardcore_label),
                     resources.getQuantityString(R.plurals.ingame_hardcore_cheats_off, n, n), getString(R.string.ingame_hardcore_cheats_casual))
             }
@@ -2708,7 +2727,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         // The cheats left on, here too: a picked data folder's file is a provider query and read (code audit 3, M19).
         val cheats = if (saveName.isEmpty()) emptyList() else try { com.joeysretro.joey64.cheats.GameCheats(this, saveName).read().codeLines() }
             catch (e: Exception) { JLog.e(TAG, "cheats: can't read this game's: $e"); emptyList() }
-        return Prepared(rom, saveName, ddCart, opts, gameExtras(if (disk) ddCart ?: "" else rom), if (disk) null else transferPak(saveName), md5, cheats)
+        val extras0 = gameExtras(if (disk) ddCart ?: "" else rom, cheats)
+        // Automatic widescreen (development switch): never on top of a widescreen code, the game's own 16:9 mode or a code in Cheats.
+        val wide = com.joeysretro.joey64.video.AutoWide.decide(autoWideEnabled(), if (disk) null else md5,
+            videoAtStart[com.joeysretro.joey64.video.VideoKey.Widescreen], extras0, cheats, extras0.wideCodes, roomPlay,
+            devString("env")?.contains("N64_WIDE=") == true)
+        val extras = com.joeysretro.joey64.video.ExtrasOn.withUserCode(com.joeysretro.joey64.video.AutoWide.shaped(extras0, wide), cheats)
+        return Prepared(rom, saveName, ddCart, opts, extras, if (disk) null else transferPak(saveName), md5, cheats)
     }
 
     /**
@@ -2963,7 +2988,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         NativeBridge.setDiskHash(if (RomFiles.isDiskName(rom)) p.md5 ?: "" else "")
         NativeBridge.setTransferPak(Array(4) { p.tpak?.get(it)?.first ?: "" }, Array(4) { p.tpak?.get(it)?.second ?: "" })
         applyControls(rom, saveName)
+        cheatsAtStart = p.cheats
         extrasOn = p.extras // before applyCheats, which hands the core their codes
+        // Automatic widescreen: the core reads N64_WIDE once, at the game's first frames. Set for this start only (unset again
+        // at the next start in the process with the other settings keys); --es env's own N64_WIDE stays as it is.
+        if (devString("env")?.contains("N64_WIDE=") != true) {
+            android.system.Os.unsetenv(com.joeysretro.joey64.video.AutoWide.ENV)
+            for ((k, v) in (if (p.extras.autoWide) mapOf(com.joeysretro.joey64.video.AutoWide.ENV to com.joeysretro.joey64.video.AutoWide.VALUE) else emptyMap())) {
+                android.system.Os.setenv(k, v, true)
+                settingsEnvKeys.add(k)
+            }
+        }
         applyCheats(if (RomFiles.isDiskName(rom)) ddCart ?: "" else rom, saveName, p.cheats)
         applyAudio(saveName)
         savesOpts = p.savesOpts
@@ -3415,7 +3450,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         for (k in com.joeysretro.joey64.audio.AudioKey.entries) if (a[k] != k.default) settings.put("audio." + k.key, a[k])
         for (k in com.joeysretro.joey64.emulation.EmuKey.entries) if (emuAtStart[k] != k.default) settings.put("emulation." + k.key, emuAtStart[k])
         // The widescreen / 60 fps versions actually on (the rows above say what was asked for).
-        extrasOn.widescreenName?.let { settings.put("on.widescreen", it) }
+        if (extrasOn.autoWide) settings.put("on.widescreen", "automatic")
         extrasOn.fpsName?.let { settings.put("on.fps", it) }
         for ((k, v) in modes) settings.put("device.$k", v)
         val scale = if (parallel) (playUpscale ?: "1x").removeSuffix("x").toIntOrNull() ?: 1
@@ -3609,11 +3644,36 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             com.joeysretro.joey64.cheats.GameCheats.awaitWrites()
             // The widescreen / 60 fps codes the game started with stay with the cheats.
             if (com.joeysretro.joey64.achievements.RaHardcore.on()) { JLog.i(TAG, "cheats: not changed in Hardcore"); return@post }
-            val lines = com.joeysretro.joey64.cheats.GameCheats(this@MainActivity, st.saveName).read().codeLines() + extrasOn.codeLines
+            val userLines = com.joeysretro.joey64.cheats.GameCheats(this@MainActivity, st.saveName).read().codeLines()
+            val lines = userLines + extrasOn.codeLines
+            // A widescreen code turned on mid-game while widened automatically: the code is kept (the user's pick), the core
+            // stands down on its projection for the rest of this play, and the next start leaves automatic widescreen off.
+            if (com.joeysretro.joey64.video.AutoWide.cheatsStackNow(extrasOn.autoWide, userLines, extrasOn.wideCodes))
+                JLog.i(TAG, "automatic widescreen: a widescreen code is on in Cheats; the core stands down on its projection (no stacking), off from the next start")
             NativeBridge.setCheats(lines.toTypedArray())
             JLog.i(TAG, "cheats: ${lines.size} on")
+            wideCodeTurnedOn(userLines)
             if (lines.size > cheatsMost) { cheatsMost = lines.size; session?.put("cheats", cheatsMost) }
         }
+    }
+
+    /**
+     * A widescreen code turned on in Cheats mid-game: the picture takes its shape at once. One turned off keeps the shape
+     * until the next start (the code's change to the game mostly stays in its memory until then). Off the main thread.
+     */
+    private fun wideCodeTurnedOn(userLines: List<String>) {
+        if (userLines.isEmpty() || roomPlay) return
+        val was = extrasOn
+        // Not read at the start when Widescreen, 60 fps and Cheats were all off.
+        val shapes = was.wideShapes.ifEmpty {
+            if (cheatKeys.isEmpty()) return
+            val lists = kotlinx.coroutines.runBlocking { com.joeysretro.joey64.cheats.CheatLists(this@MainActivity).sourcesForGame(cheatKeys, download = false) } ?: return
+            com.joeysretro.joey64.video.GameExtras.from(lists, cheatKeys.first()).wideShapes
+        }
+        val now = com.joeysretro.joey64.video.ExtrasOn.withUserCode(was.copy(wideShapes = shapes, wideCodes = shapes.keys.toList()), userLines)
+        if (now.shape == was.shape) return
+        JLog.i(TAG, "widescreen code on in Cheats: ${now.shape} picture for Aspect ratio's Auto")
+        runOnUiThread { if (!destroyed) { extrasOn = now; applyVideoDisplay() } }
     }
 
     // The GameShark cartridge's button (approved 2026-11-07): held with its hotkey (Not set by default since
@@ -3645,7 +3705,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         if (resumed && !quitting && !hotkeyPaused) setRumbling(NativeBridge.rumble())
         touch?.setActive(touchActive())
         // The next controller card waiting (approved newpad3 mockup): never over another card, so after this one.
-        if (goneQueue.isNotEmpty() || missingAtStart.isNotEmpty() || newPadQueue.isNotEmpty()) fpsHandler.post { showNextCard() }
+        if (goneQueue.isNotEmpty() || missingAtStart.isNotEmpty() || newPadQueue.isNotEmpty() || ownWideWaiting) fpsHandler.post { showNextCard() }
     }
 
     /** The picker's cells: each slot's date and its picture, shrunk for a 100 x 75 dp cell. */
@@ -3784,6 +3844,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         override fun newPadPick(player: Int) = newPadAnswer(player)
         override fun newPadSettings(settings: com.joeysretro.joey64.controls.ConnectSettings) = controlsStore.saveConnecting(settings)
         override fun closeNoSpace() { closeMenu() }
+        override fun ownWideAnswered(never: Boolean) {
+            if (never) com.joeysretro.joey64.video.OwnWideNote.hide(this@MainActivity, ownWideKey())
+            JLog.i(TAG, "own widescreen option popup: " + if (never) "not again for this game" else "OK")
+            closeMenu()
+        }
         // A play started in a room stays one for the menu (also before the room has connected).
         override val inRoom: Boolean get() = net.inRoom || roomPlay
         override val netLine: String? get() = if (!net.inRoom) null
@@ -4334,6 +4399,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private var netPlayers = emptyList<com.joeysretro.joey64.netplay.NetPlayer>()
     private val netNames = HashMap<Int, String>()
     private var netChip: com.joeysretro.joey64.netplay.NetChip? = null
+    /** Theme is OLED black, for the chip; null until read, and the chip waits for it. */
+    private var netChipOled: Boolean? = null
     private fun netName(p: Int) = netNames[p]
 
     private val netWatch = object : Runnable {
@@ -4358,9 +4425,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             }
             if (n.inRoom && !quitting) netShow(n)
             // The players chip (approved), top right; at the bottom right when the stats are top right.
-            if (netChip == null && netPlayers.isNotEmpty()) netChip = com.joeysretro.joey64.netplay.NetChip(this@MainActivity, windowManager)
-            netChip?.show(if (quitting) emptyList() else netPlayers,
-                onScreen.stats != com.joeysretro.joey64.onscreen.StatsMode.Off && onScreen.corner.top && !onScreen.corner.left)
+            if (netChip == null && netPlayers.isNotEmpty()) {
+                netChip = com.joeysretro.joey64.netplay.NetChip(this@MainActivity, windowManager)
+                uiScope.launch {
+                    com.joeysretro.joey64.launcher.settings.SettingsStore(this@MainActivity).settings.catch { netChipOled = false }
+                        .collect { netChipOled = it.theme == com.joeysretro.joey64.launcher.theme.ThemeChoice.Oled }
+                }
+            }
+            netChip?.show(if (quitting || netChipOled == null) emptyList() else netPlayers,
+                onScreen.stats != com.joeysretro.joey64.onscreen.StatsMode.Off && onScreen.corner.top && !onScreen.corner.left,
+                oled = netChipOled == true)
             fpsHandler.postDelayed(this, NET_POLL_MS)
         }
     }
@@ -4654,6 +4728,18 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
 
     // Immersive: hide status + nav bars so the surface is the whole screen. Re-applied on focus
     // because the system shows the bars again after dialogs / swipes.
+    /** The way the screen was last held, for [onConfigurationChanged]. */
+    private var heldPortrait: Boolean? = null
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // A RetroArch overlay has its own image and hole for each way up ([raOverlayFor]).
+        val portrait = newConfig.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        if (heldPortrait == portrait) return
+        heldPortrait = portrait
+        if (raKey != null && !destroyed) applyPicture(lastPictureV)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // The hotkey button's release goes to whichever window has focus (the menu, the notification
@@ -4915,11 +5001,29 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
         hotkeys = controlsStore.hotkeys()
         applyRewind()
         if (slowMotion) NativeBridge.setSlowMotion(hotkeys.slowSpeed)
-        for (i in 0..3) { players[i].setup = controls.players[i]; players[i].release(); push(i) }
+        val connected = PadDevices.pads()
+        val builtIn = connected.firstOrNull { PadDevices.isBuiltIn(it) }
+        for (i in 0..3) {
+            val saved = controls.players[i]
+            players[i].setup = if (i == builtInFor && i in onBuiltIn && builtIn != null)
+                PadDevices.autoSetup(builtIn, DeviceChoice.BuiltIn, keep = saved) else saved
+            players[i].release()
+            push(i)
+        }
         applyTurbo()
         playerOfDevice.clear()
-        var ports = 1
-        for (i in 1..3) if (controls.players[i].plugged) ports = ports or (1 shl i)
+        // Rebuild explicit assignments, including a just-answered card before its first press.
+        // A second card also reloads controls, so restore every connected player's mapping.
+        for (dev in connected) {
+            if (PadDevices.isBuiltIn(dev)) {
+                if (builtInFor in onBuiltIn) playerOfDevice[dev.id] = builtInFor
+                continue
+            }
+            if (dev.descriptor in notNowThisPlay) continue
+            com.joeysretro.joey64.controls.NewPads.trackAssigned(
+                controls, dev.id, dev.descriptor, dev.name, playerOfDevice, padNames)
+        }
+        val ports = com.joeysretro.joey64.controls.NewPads.reloadedPorts(controls, leftOut)
         if (ports != portsPresent) { portsPresent = ports; NativeBridge.setPortsPresent(ports) }
         val md5 = gameMd5
         val rumbleGames by lazy { PakDb.load(this) }
@@ -5038,6 +5142,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
     private val notNowThisPlay = HashSet<String>()
     /** Players whose controller wasn't connected at the start, still to ask about. */
     private val missingAtStart = ArrayList<Int>()
+    /** The game's own widescreen option popup ([com.joeysretro.joey64.video.OwnWideNote]) is still to show at this start, after the controller cards. */
+    private var ownWideWaiting = false
+    private fun ownWideKey(): String? = com.joeysretro.joey64.video.OwnWideNote.key(gameMd5, startSave ?: "")
 
     /**
      * Another card takes the new controller card's place (Controller disconnected, Not enough space): the card goes back to
@@ -5091,6 +5198,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             if (d is DeviceChoice.Pad && pads.none { PadDevices.matches(d, it) }) missingAtStart += p
         }
         for (d in pads) if (!PadDevices.isBuiltIn(d) && playerOfDevice[d.id] == null) offerNewPad(d.id, event = false)
+        ownWideWaiting = com.joeysretro.joey64.video.OwnWideNote.due(extrasOn, videoAtStart, cheatsAtStart, inNetRoom(),
+            com.joeysretro.joey64.video.OwnWideNote.hidden(this, ownWideKey()))
         showNextCard()
     }
 
@@ -5131,6 +5240,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback2 {
             newPadShown = id to card
             openMenu(force = true)
             o.screen = com.joeysretro.joey64.launcher.ingame.PauseScreen.NewPad(card)
+            return true
+        }
+        if (ownWideWaiting) {
+            ownWideWaiting = false
+            JLog.i(TAG, "own widescreen option popup: the game has one and Widescreen stretches its picture")
+            openMenu(force = true)
+            o.screen = com.joeysretro.joey64.launcher.ingame.PauseScreen.OwnWide
             return true
         }
         return false

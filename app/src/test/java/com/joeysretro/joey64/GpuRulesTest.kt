@@ -329,6 +329,9 @@ class GpuRulesTest {
         // the G3x Gen 2's A32 is a 740 (Mesa FDA32), on the system driver and on Turnip
         assertEquals(740, GpuRules.family(adreno, "Adreno (TM) A32", null).model)
         assertEquals(740, GpuRules.family(adreno, "Turnip Adreno (TM) A32", null).model)
+        // the G2 Gen 2's Qualcomm driver names no model ("22"); Turnip calls it a 735
+        assertEquals(735, GpuRules.family(adreno, "Adreno (TM) 22", null).model)
+        assertEquals("marketing name", GpuRules.family(adreno, "Adreno (TM) 22", null).source)
         // kgsl fills in a name without a number; the name's number wins over kgsl's
         assertEquals(650, GpuRules.family(adreno, "Adreno (TM) A1", "Adreno650v2").model)
         assertEquals(740, GpuRules.family(adreno, "Adreno (TM) 740", "Adreno999v1").model)
@@ -680,5 +683,17 @@ class GpuRulesTest {
         assertEquals("2", ad(GpuRules.family(arm, "Mali-G52 MC2", null), "rk356x"))
         assertEquals("2", ad(GpuRules.family(adreno, "Adreno (TM) 740", null), "kalama", 120f))
         assertEquals("2", ad(GpuRules.family(adreno, "Adreno (TM) 610", null), null))
+    }
+
+    @Test fun rendererPickKeepsTheTrialsDriver() {
+        val st = MapStore()
+        fun t() = GpuTrial(st, "1", "Adreno (TM) 999", 3)
+        t().apply { decide(); begin(); fail("no Vulkan 1.1", anyGame = true) }
+        t().apply { decide(); begin(); drew() }
+        val before = st.keys().associateWith { st.get(it) }
+        assertEquals(1, GpuRules.pickedRendererLevel(t().decide().level, 3))
+        assertEquals(before, st.keys().associateWith { st.get(it) }) // reading it changes nothing
+        assertEquals(0, GpuRules.pickedRendererLevel(3, 3)) // no driver drew here
+        assertEquals(0, GpuRules.pickedRendererLevel(null, 3))
     }
 }
