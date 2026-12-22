@@ -144,6 +144,9 @@ jobs:
           if [ "${{ matrix.channel }}" != stable ] || [ -n "${CORE_BUILT:-}" ]; then
             grep -q checkBundledFiles app/build.gradle.kts && skip=(-x :app:checkBundledFiles)
           fi
+          # Its login check (checkReleaseLogin) needs the ScreenScraper login of upstream's
+          # local.properties, which CI doesn't have: MainUI builds get Joey64's own covers only.
+          if grep -q checkReleaseLogin app/build.gradle.kts; then skip+=(-x :app:checkReleaseLogin); fi
           # (Upstream commits gradlew without its executable bit.)
           bash ./gradlew --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8" "${skip[@]}" :app:assembleRelease
       - name: Sign
